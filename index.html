@@ -145,20 +145,21 @@
   </div>
 </div>
 
-<!-- 過去曲・所蔵楽譜 引用モーダル -->
+<!-- 統合 楽曲ライブラリ モーダル -->
 <div id="pastSongModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
   <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
     <div class="p-4 border-b flex items-center justify-between">
-      <h3 class="font-bold text-lg">楽曲を引用する</h3>
+      <h3 class="font-bold text-lg">📚 楽曲ライブラリから引用（所蔵・過去曲統合）</h3>
       <button type="button" id="closeModalBtn" class="text-gray-500 hover:text-gray-800 font-bold text-xl px-2">✕</button>
     </div>
-    <div class="flex border-b px-4 pt-2 gap-2">
-      <button type="button" id="modalTabPast" class="px-3 py-2 text-xs font-bold border-b-2 border-indigo-600 text-indigo-700">📚 過去曲マスター</button>
-      <button type="button" id="modalTabOwned" class="px-3 py-2 text-xs font-bold border-b-2 border-transparent text-gray-500 hover:text-gray-800">📦 楽団の所蔵楽譜</button>
-    </div>
-    <div class="p-4 border-b">
-      <input type="text" id="pastSearchInput" class="w-full border rounded-lg p-2 text-sm" placeholder="曲名（邦題・英題）・作編曲者・出版社で検索...">
-      <p id="modalHint" class="text-xs text-gray-500 mt-1">選ぶと自動で入力されます（不足項目や概算費用は必要に応じて修正してください）。</p>
+    <div class="p-4 border-b space-y-2.5">
+      <input type="text" id="pastSearchInput" class="w-full border rounded-lg p-2 text-sm" placeholder="曲名（邦題・英題）・作編曲者・出版社・所蔵NO.で検索...">
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="modalTabAll" class="px-3 py-1 text-xs font-bold rounded-full bg-gray-800 text-white">すべて</button>
+        <button type="button" id="modalTabOwned" class="px-3 py-1 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800 hover:bg-emerald-200">📦 所蔵あり（0円）</button>
+        <button type="button" id="modalTabComplete" class="px-3 py-1 text-xs font-bold rounded-full bg-indigo-100 text-indigo-800 hover:bg-indigo-200">🎵 編成・音源あり</button>
+      </div>
+      <p id="modalHint" class="text-xs text-gray-500">過去曲と所蔵楽譜は自動で合体しています。編成・音源が未登録の所蔵曲は、選択後にURL「自動取得」で補完できます。</p>
     </div>
     <div id="pastSongResults" class="p-4 overflow-y-auto flex-1 space-y-2"></div>
   </div>
@@ -166,14 +167,14 @@
 
 <script>
   const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
-  const DRAFT_KEY = "todoroki_senkyoku_draft_v5";
+  const DRAFT_KEY = "todoroki_senkyoku_draft_v6";
   const VALID_CATS = ['吹奏楽曲', 'オケ編曲', 'ポップス', '映画・ミュージカル音楽', 'テレビ音楽', 'アニメ・ゲーム'];
 
   let bootData = { settings: null, activeSongs: [], recentByNormTitle: {}, recentBySongId: {}, ownedScores: [], members: [] };
   let useMemberDropdown = false;
   let songsMasterCache = null;
   let activeModalRow = null;
-  let modalMode = 'past';
+  let modalMode = 'all';
   let pendingRequestId = "";
 
   const songContainer = document.getElementById('songContainer');
@@ -475,7 +476,7 @@
         </div>
         <div class="flex gap-2">
           <button type="button" class="fetch-btn bg-blue-600 text-white text-xs px-3 py-2 rounded-lg hover:bg-blue-700 font-bold whitespace-nowrap">自動取得</button>
-          <button type="button" class="past-btn bg-indigo-600 text-white text-xs px-3 py-2 rounded-lg hover:bg-indigo-700 font-bold whitespace-nowrap">📚 過去・所蔵から引用</button>
+          <button type="button" class="past-btn bg-indigo-600 text-white text-xs px-3 py-2 rounded-lg hover:bg-indigo-700 font-bold whitespace-nowrap">📚 楽曲ライブラリから引用</button>
         </div>
       </div>
 
@@ -621,13 +622,23 @@
       const d = json.data;
       let comp = d.composer || '';
       if (d.arranger) comp += (comp ? ` / 編曲: ${d.arranger}` : d.arranger);
+
+      // すでに「所蔵（既存）」「個人所有」を選択している場合は、区分・0円・既存入力を維持する
+      const curSales = rowDiv.querySelector('.song-sales-type').value;
+      const keepZero = (curSales === '所蔵（既存）' || curSales === '個人所有');
+
       fillRow(rowDiv, {
         songId: '',
-        title: d.title, composer: comp, publisher: d.publisher,
-        salesType: d.salesType || '購入',
-        estimatedPrice: d.estimatedPrice || '',
-        grade: d.grade, duration: d.duration,
-        youtubeUrl: d.youtubeUrl, publisherUrl: d.publisherUrl || url, formation: d.formation
+        title: d.title || undefined,
+        composer: comp || undefined,
+        publisher: d.publisher || undefined,
+        salesType: keepZero ? curSales : (d.salesType || '購入'),
+        estimatedPrice: keepZero ? '0' : (d.estimatedPrice || undefined),
+        grade: d.grade || undefined,
+        duration: d.duration || undefined,
+        youtubeUrl: d.youtubeUrl || undefined,
+        publisherUrl: d.publisherUrl || url,
+        formation: d.formation || undefined
       });
       pendingRequestId = "";
       saveDraft();
@@ -635,34 +646,35 @@
     finally { btn.disabled = false; btn.textContent = orig; }
   }
 
+  // 統合 楽曲ライブラリ モーダル
   const modal = document.getElementById('pastSongModal');
-  const modalTabPast = document.getElementById('modalTabPast');
+  const modalTabAll = document.getElementById('modalTabAll');
   const modalTabOwned = document.getElementById('modalTabOwned');
+  const modalTabComplete = document.getElementById('modalTabComplete');
   const pastSearchInput = document.getElementById('pastSearchInput');
   const pastSongResults = document.getElementById('pastSongResults');
 
   function setModalMode(mode) {
     modalMode = mode;
-    if (mode === 'past') {
-      modalTabPast.className = "px-3 py-2 text-xs font-bold border-b-2 border-indigo-600 text-indigo-700";
-      modalTabOwned.className = "px-3 py-2 text-xs font-bold border-b-2 border-transparent text-gray-500 hover:text-gray-800";
-      document.getElementById('modalHint').textContent = '選ぶと曲名〜楽器編成まで自動で入力されます（概算費用やジャンルは必要に応じて修正してください）。';
-    } else {
-      modalTabOwned.className = "px-3 py-2 text-xs font-bold border-b-2 border-emerald-600 text-emerald-700";
-      modalTabPast.className = "px-3 py-2 text-xs font-bold border-b-2 border-transparent text-gray-500 hover:text-gray-800";
-      document.getElementById('modalHint').textContent = '選ぶと「所蔵（既存）・0円」で入力されます（YouTube URLと楽器編成は手入力またはURL自動取得で補完してください）。';
-    }
+    const on = "px-3 py-1 text-xs font-bold rounded-full bg-gray-800 text-white";
+    const offOwned = "px-3 py-1 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800 hover:bg-emerald-200";
+    const offComp = "px-3 py-1 text-xs font-bold rounded-full bg-indigo-100 text-indigo-800 hover:bg-indigo-200";
+    const offAll = "px-3 py-1 text-xs font-bold rounded-full bg-gray-100 text-gray-700 hover:bg-gray-200";
+    modalTabAll.className = mode === 'all' ? on : offAll;
+    modalTabOwned.className = mode === 'owned' ? on : offOwned;
+    modalTabComplete.className = mode === 'complete' ? on : offComp;
     renderModalList();
   }
 
-  modalTabPast.addEventListener('click', () => setModalMode('past'));
+  modalTabAll.addEventListener('click', () => setModalMode('all'));
   modalTabOwned.addEventListener('click', () => setModalMode('owned'));
+  modalTabComplete.addEventListener('click', () => setModalMode('complete'));
 
   async function openPastSongModal(rowDiv) {
     activeModalRow = rowDiv;
     modal.classList.remove('hidden'); modal.classList.add('flex');
-    if (!songsMasterCache && modalMode === 'past') {
-      pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500"><span class="loading-spinner mr-2"></span>過去曲リストを読み込み中...</div>`;
+    if (!songsMasterCache) {
+      pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500"><span class="loading-spinner mr-2"></span>楽曲ライブラリを読み込み中...</div>`;
       try {
         const json = await apiPost({ action: 'getSongsMaster' });
         if (!json.success) throw new Error(json.error);
@@ -677,86 +689,76 @@
 
   function renderModalList() {
     const kw = pastSearchInput.value.trim().toLowerCase();
-    pastSongResults.innerHTML = '';
+    const list = (songsMasterCache || []).filter(s => {
+      if (modalMode === 'owned' && s.source === 'song') return false;
+      if (modalMode === 'complete' && !s.hasDetails) return false;
+      if (!kw) return true;
+      return [s.title, s.titleEn, s.composer, s.ownedComposer, s.publisher, s.category, s.ownedNo, s.ownedRemarks]
+        .some(v => String(v || '').toLowerCase().includes(kw));
+    });
 
-    if (modalMode === 'past') {
-      const list = (songsMasterCache || []).filter(s =>
-        !kw || [s.title, s.composer, s.publisher, s.category].some(v => String(v || '').toLowerCase().includes(kw))
-      );
-      if (list.length === 0) {
-        pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">該当する過去曲がありません</div>`;
-        return;
-      }
-      list.slice(0, 100).forEach(s => {
-        const isAlreadyActive = (bootData.activeSongs || []).some(a => (s.songId && a.songId === s.songId) || a.normTitle === norm(s.title));
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = "w-full text-left p-3 border rounded-lg hover:bg-indigo-50 transition";
-        card.innerHTML = `
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="font-bold text-sm text-gray-900">${esc(s.title)}</span>
-            ${s.category ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">${esc(s.category)}</span>` : ''}
-            ${isAlreadyActive ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">今回登録済み</span>` : ''}
-            ${s.recentConcert ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">⚠ 直近演奏:${esc(s.recentConcert)}</span>` : ''}
-          </div>
-          <div class="text-xs text-gray-600 mt-1">${esc(s.composer)} ${s.publisher ? `／ ${esc(s.publisher)}` : ''} ${s.duration ? `／ ${esc(s.duration)}` : ''}</div>
-        `;
-        card.addEventListener('click', () => {
-          if (activeModalRow) { fillRow(activeModalRow, s); pendingRequestId = ""; saveDraft(); }
-          closeModal();
-        });
-        pastSongResults.appendChild(card);
-      });
-    } else {
-      const owned = bootData.ownedScores || [];
-      if (owned.length === 0) {
-        pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">所蔵楽譜一覧が未連携、または該当データがありません。</div>`;
-        return;
-      }
-      const list = owned.filter(o =>
-        !kw || [o.no, o.titleJa, o.titleEn, o.composer, o.publisher, o.category, o.remarks].some(v => String(v || '').toLowerCase().includes(kw))
-      );
-      if (list.length === 0) {
-        pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">該当する所蔵楽譜がありません</div>`;
-        return;
-      }
-      list.slice(0, 100).forEach(o => {
-        const displayTitle = o.titleJa || o.titleEn;
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = "w-full text-left p-3 border rounded-lg hover:bg-emerald-50 transition";
-        card.innerHTML = `
-          <div class="flex flex-wrap items-center gap-1.5">
-            ${o.no ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">NO.${esc(o.no)}</span>` : ''}
-            <span class="font-bold text-sm text-gray-900">${esc(displayTitle)}</span>
-            ${o.titleJa && o.titleEn ? `<span class="text-xs text-gray-500">(${esc(o.titleEn)})</span>` : ''}
-            ${o.category ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">${esc(o.category)}</span>` : ''}
-          </div>
-          <div class="text-xs text-gray-600 mt-1">${esc(o.composer)} ${o.publisher ? `／ ${esc(o.publisher)}` : ''} ${o.duration ? `／ ${esc(o.duration)}` : ''} ${o.grade ? `／ Gr.${esc(o.grade)}` : ''}</div>
-          ${o.remarks ? `<div class="text-[11px] text-gray-500 mt-0.5">${esc(o.remarks)}</div>` : ''}
-        `;
-        card.addEventListener('click', () => {
-          if (activeModalRow) {
-            fillRow(activeModalRow, {
-              songId: '',
-              title: displayTitle,
-              composer: o.composer,
-              category: o.category,
-              publisher: o.publisher,
-              salesType: '所蔵（既存）',
-              estimatedPrice: '0',
-              grade: o.grade,
-              duration: o.duration,
-              remarks: [o.no ? `【所蔵NO.${o.no}】` : '', o.remarks].filter(Boolean).join(' ')
-            });
-            pendingRequestId = "";
-            saveDraft();
-          }
-          closeModal();
-        });
-        pastSongResults.appendChild(card);
-      });
+    if (list.length === 0) {
+      pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">該当する楽曲がありません</div>`;
+      return;
     }
+
+    pastSongResults.innerHTML = '';
+    list.slice(0, 120).forEach(s => {
+      const isOwned = s.source === 'both' || s.source === 'owned';
+      const isAlreadyActive = (bootData.activeSongs || []).some(a =>
+        (s.songId && a.songId === s.songId) || a.normTitle === norm(s.title)
+      );
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = "w-full text-left p-3 border rounded-lg hover:bg-indigo-50 transition";
+      card.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${isOwned ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">📦 所蔵${s.ownedNo ? ' NO.' + esc(s.ownedNo) : ''}（0円）</span>` : ''}
+          <span class="font-bold text-sm text-gray-900">${esc(s.title)}</span>
+          ${s.titleEn ? `<span class="text-xs text-gray-500">(${esc(s.titleEn)})</span>` : ''}
+          ${s.hasDetails ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">🎵 編成・音源あり</span>` : `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">編成・音源は要補完</span>`}
+          ${s.category ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">${esc(s.category)}</span>` : ''}
+          ${isAlreadyActive ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">今回登録済み</span>` : ''}
+          ${s.recentConcert ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">⚠ 直近演奏:${esc(s.recentConcert)}</span>` : ''}
+        </div>
+        <div class="text-xs text-gray-600 mt-1">${esc(s.composer)} ${s.publisher ? `／ ${esc(s.publisher)}` : ''} ${s.duration ? `／ ${esc(s.duration)}` : ''} ${s.grade ? `／ Gr.${esc(s.grade)}` : ''}</div>
+        ${s.ownedComposer ? `<div class="text-[11px] text-amber-700 font-bold mt-1">⚠ 表記差あり：所蔵側の作編曲者「${esc(s.ownedComposer)}」（別アレンジの場合は修正してください）</div>` : ''}
+        ${s.ownedRemarks ? `<div class="text-[11px] text-gray-500 mt-0.5">${esc(s.ownedRemarks)}</div>` : ''}
+      `;
+      card.addEventListener('click', () => {
+        if (activeModalRow) {
+          const mergedRemarks = isOwned
+            ? [s.ownedNo ? `【所蔵NO.${s.ownedNo}】` : '', s.ownedRemarks].filter(Boolean).join(' ')
+            : undefined;
+          fillRow(activeModalRow, {
+            songId: s.songId || '',
+            title: s.title,
+            composer: s.composer,
+            category: s.category,
+            publisher: s.publisher,
+            salesType: isOwned ? '所蔵（既存）' : (s.salesType || '購入'),
+            estimatedPrice: isOwned ? '0' : (s.estimatedPrice || ''),
+            grade: s.grade,
+            duration: s.duration,
+            formation: s.formation,
+            youtubeUrl: s.youtubeUrl,
+            publisherUrl: s.publisherUrl,
+            remarks: mergedRemarks
+          });
+          pendingRequestId = "";
+          saveDraft();
+
+          if (isOwned && !s.hasDetails) {
+            alert('「所蔵（既存）・0円」で入力しました。\n出版サイトのURLを貼って「自動取得」を押すと、0円を保ったまま楽器編成・YouTube URLを補完できます。');
+          } else if (s.ownedComposer) {
+            alert(`所蔵楽譜と過去曲で作編曲者の表記が異なります。\n・過去曲側：${s.composer}\n・所蔵側：${s.ownedComposer}\n\n同じアレンジか確認の上、必要に応じて修正してください。`);
+          }
+        }
+        closeModal();
+      });
+      pastSongResults.appendChild(card);
+    });
   }
 
   function closeModal() { modal.classList.add('hidden'); modal.classList.remove('flex'); activeModalRow = null; }
@@ -842,6 +844,7 @@
       if (!json.success) { alert('送信できませんでした：\n' + json.error); return; }
 
       pendingRequestId = "";
+      songsMasterCache = null;
       localStorage.removeItem(DRAFT_KEY);
       syncManageSubmitter(sub.part, sub.name);
       apiPost({ action: 'getConfig' }).then(r => { if (r.success) bootData = r.data; }).catch(() => {});

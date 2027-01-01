@@ -57,16 +57,39 @@
 
   <form id="submissionForm" class="hidden">
     <div class="mb-5 p-4 bg-blue-50/50 border border-blue-200 rounded-lg">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- 団員名簿連携あり：パート→名前プルダウン -->
+      <div id="submitterDropdownWrap" class="grid grid-cols-1 md:grid-cols-3 gap-4 hidden">
+        <div>
+          <label class="block text-sm font-bold mb-1">パート <span class="text-red-500">*</span></label>
+          <select id="submitterPart" class="w-full border rounded p-2 bg-white">
+            <option value="">パートを選択</option>
+          </select>
+        </div>
         <div>
           <label class="block text-sm font-bold mb-1">投稿者名 <span class="text-red-500">*</span></label>
-          <input type="text" id="submitterName" required class="w-full border rounded p-2 bg-white" placeholder="例: 吹奏 太郎">
+          <select id="submitterNameSelect" class="w-full border rounded p-2 bg-white" disabled>
+            <option value="">先にパートを選択してください</option>
+          </select>
           <p class="text-xs text-gray-500 mt-1">※閲覧一覧に記名で表示されます</p>
         </div>
         <div>
           <label class="block text-sm font-bold mb-1">確認・取り下げ用PIN（4文字以上） <span class="text-red-500">*</span></label>
           <input type="password" id="submitterPin" required minlength="4" class="w-full border rounded p-2 bg-white" placeholder="例: 1234">
-          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認に使います（忘れた場合は選曲係へ）</p>
+          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認用</p>
+        </div>
+      </div>
+
+      <!-- フォールバック：名簿未設定・取得不可時は手入力 -->
+      <div id="submitterTextWrap" class="grid grid-cols-1 md:grid-cols-2 gap-4 hidden">
+        <div>
+          <label class="block text-sm font-bold mb-1">投稿者名 <span class="text-red-500">*</span></label>
+          <input type="text" id="submitterNameText" class="w-full border rounded p-2 bg-white" placeholder="例: 吹奏 太郎">
+          <p class="text-xs text-gray-500 mt-1">※閲覧一覧に記名で表示されます</p>
+        </div>
+        <div>
+          <label class="block text-sm font-bold mb-1">確認・取り下げ用PIN（4文字以上） <span class="text-red-500">*</span></label>
+          <input type="password" id="submitterPinFallback" minlength="4" class="w-full border rounded p-2 bg-white" placeholder="例: 1234">
+          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認用（忘れた場合は選曲係へ）</p>
         </div>
       </div>
     </div>
@@ -91,10 +114,22 @@
   <div id="manageSection" class="hidden">
     <div class="p-4 bg-gray-50 border rounded-lg mb-5">
       <p class="text-sm text-gray-700 mb-3">投稿時に入力した「投稿者名」と「PIN」で、今回の有効な投稿を確認・取り下げできます。取り下げた曲は一覧から即非表示になり、投稿枠が空きます。</p>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-        <div>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+        <div id="managePartWrap" class="hidden">
+          <label class="block text-xs font-bold mb-1">パート</label>
+          <select id="managePart" class="w-full border rounded p-2 text-sm bg-white">
+            <option value="">パートを選択</option>
+          </select>
+        </div>
+        <div id="manageNameSelectWrap" class="hidden">
           <label class="block text-xs font-bold mb-1">投稿者名</label>
-          <input type="text" id="manageName" class="w-full border rounded p-2 text-sm bg-white" placeholder="例: 吹奏 太郎">
+          <select id="manageNameSelect" class="w-full border rounded p-2 text-sm bg-white" disabled>
+            <option value="">先にパートを選択してください</option>
+          </select>
+        </div>
+        <div id="manageNameTextWrap" class="md:col-span-2 hidden">
+          <label class="block text-xs font-bold mb-1">投稿者名</label>
+          <input type="text" id="manageNameText" class="w-full border rounded p-2 text-sm bg-white" placeholder="例: 吹奏 太郎">
         </div>
         <div>
           <label class="block text-xs font-bold mb-1">PIN／合言葉</label>
@@ -131,10 +166,11 @@
 
 <script>
   const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
-  const DRAFT_KEY = "todoroki_senkyoku_draft_v4";
+  const DRAFT_KEY = "todoroki_senkyoku_draft_v5";
   const VALID_CATS = ['吹奏楽曲', 'オケ編曲', 'ポップス', '映画・ミュージカル音楽', 'テレビ音楽', 'アニメ・ゲーム'];
 
-  let bootData = { settings: null, activeSongs: [], recentByNormTitle: {}, recentBySongId: {}, ownedScores: [] };
+  let bootData = { settings: null, activeSongs: [], recentByNormTitle: {}, recentBySongId: {}, ownedScores: [], members: [] };
+  let useMemberDropdown = false;
   let songsMasterCache = null;
   let activeModalRow = null;
   let modalMode = 'past';
@@ -157,6 +193,135 @@
 
   function newRequestId() {
     return (crypto && crypto.randomUUID) ? crypto.randomUUID() : ('req-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+  }
+
+  // パート→名前 連動プルダウン制御
+  function populatePartSelect(partSel, members) {
+    const parts = [...new Set(members.map(m => m.part))];
+    partSel.innerHTML = '<option value="">パートを選択</option>';
+    parts.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = p;
+      partSel.appendChild(opt);
+    });
+  }
+
+  function populateNameSelect(nameSel, members, selectedPart, selectedName = '') {
+    if (!selectedPart) {
+      nameSel.innerHTML = '<option value="">先にパートを選択してください</option>';
+      nameSel.disabled = true;
+      return;
+    }
+    const names = members.filter(m => m.part === selectedPart).map(m => m.name);
+    nameSel.innerHTML = '<option value="">名前を選択</option>';
+    names.forEach(n => {
+      const opt = document.createElement('option');
+      opt.value = n;
+      opt.textContent = n;
+      nameSel.appendChild(opt);
+    });
+    nameSel.disabled = false;
+    if (selectedName && names.includes(selectedName)) nameSel.value = selectedName;
+  }
+
+  function setupSubmitterUI() {
+    const members = Array.isArray(bootData.members) ? bootData.members : [];
+    useMemberDropdown = members.length > 0;
+
+    const ddWrap = document.getElementById('submitterDropdownWrap');
+    const txWrap = document.getElementById('submitterTextWrap');
+    const partSel = document.getElementById('submitterPart');
+    const nameSel = document.getElementById('submitterNameSelect');
+    const pinMain = document.getElementById('submitterPin');
+    const nameTxt = document.getElementById('submitterNameText');
+    const pinFb = document.getElementById('submitterPinFallback');
+
+    const mPartWrap = document.getElementById('managePartWrap');
+    const mNameSelWrap = document.getElementById('manageNameSelectWrap');
+    const mNameTxtWrap = document.getElementById('manageNameTextWrap');
+    const mPartSel = document.getElementById('managePart');
+    const mNameSel = document.getElementById('manageNameSelect');
+
+    if (useMemberDropdown) {
+      ddWrap.classList.remove('hidden');
+      txWrap.classList.add('hidden');
+      partSel.disabled = false; partSel.required = true;
+      nameSel.required = true;
+      pinMain.disabled = false; pinMain.required = true;
+      nameTxt.disabled = true; nameTxt.required = false;
+      pinFb.disabled = true; pinFb.required = false;
+
+      populatePartSelect(partSel, members);
+      populatePartSelect(mPartSel, members);
+      mPartWrap.classList.remove('hidden');
+      mNameSelWrap.classList.remove('hidden');
+      mNameTxtWrap.classList.add('hidden');
+
+      partSel.addEventListener('change', () => {
+        populateNameSelect(nameSel, members, partSel.value);
+        pendingRequestId = "";
+        saveDraft();
+      });
+      nameSel.addEventListener('change', () => {
+        pendingRequestId = "";
+        saveDraft();
+      });
+      mPartSel.addEventListener('change', () => {
+        populateNameSelect(mNameSel, members, mPartSel.value);
+      });
+    } else {
+      ddWrap.classList.add('hidden');
+      txWrap.classList.remove('hidden');
+      partSel.disabled = true; partSel.required = false;
+      nameSel.disabled = true; nameSel.required = false;
+      pinMain.disabled = true; pinMain.required = false;
+      nameTxt.disabled = false; nameTxt.required = true;
+      pinFb.disabled = false; pinFb.required = true;
+
+      mPartWrap.classList.add('hidden');
+      mNameSelWrap.classList.add('hidden');
+      mNameTxtWrap.classList.remove('hidden');
+
+      nameTxt.addEventListener('input', () => {
+        pendingRequestId = "";
+        saveDraft();
+      });
+    }
+  }
+
+  function getSubmitterValues() {
+    if (useMemberDropdown) {
+      return {
+        part: document.getElementById('submitterPart').value.trim(),
+        name: document.getElementById('submitterNameSelect').value.trim(),
+        pin: document.getElementById('submitterPin').value.trim()
+      };
+    }
+    return {
+      part: '',
+      name: document.getElementById('submitterNameText').value.trim(),
+      pin: document.getElementById('submitterPinFallback').value.trim()
+    };
+  }
+
+  function getManageValues() {
+    const name = useMemberDropdown
+      ? document.getElementById('manageNameSelect').value.trim()
+      : document.getElementById('manageNameText').value.trim();
+    const pin = document.getElementById('managePin').value.trim();
+    return { name, pin };
+  }
+
+  function syncManageSubmitter(part, name) {
+    if (useMemberDropdown) {
+      const mPartSel = document.getElementById('managePart');
+      const mNameSel = document.getElementById('manageNameSelect');
+      mPartSel.value = part;
+      populateNameSelect(mNameSel, bootData.members || [], part, name);
+    } else {
+      document.getElementById('manageNameText').value = name;
+    }
   }
 
   const tabSubmit = document.getElementById('tabSubmit');
@@ -188,6 +353,8 @@
       const json = await apiPost({ action: 'getConfig' });
       if (!json.success) throw new Error(json.error);
       bootData = json.data;
+      setupSubmitterUI();
+
       const st = bootData.settings;
       document.getElementById('roundSubtitle').textContent = st.roundName + (st.closeAtLabel ? `（締切：${st.closeAtLabel}）` : '');
 
@@ -248,7 +415,6 @@
     const salesType = rowDiv.querySelector('.song-sales-type').value;
     const nTitle = norm(title);
 
-    // 所蔵楽譜との自動照合（邦題・英題）
     const ownedEl = rowDiv.querySelector('.owned-warning');
     const ownedHits = (nTitle.length >= 2 && Array.isArray(bootData.ownedScores))
       ? bootData.ownedScores.filter(o => (o.normJa && o.normJa === nTitle) || (o.normEn && o.normEn === nTitle))
@@ -469,7 +635,6 @@
     finally { btn.disabled = false; btn.textContent = orig; }
   }
 
-  // 過去曲・所蔵楽譜 引用モーダル
   const modal = document.getElementById('pastSongModal');
   const modalTabPast = document.getElementById('modalTabPast');
   const modalTabOwned = document.getElementById('modalTabOwned');
@@ -619,7 +784,8 @@
 
   function saveDraft() {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ submitterName: document.getElementById('submitterName').value, songs: collectRows() }));
+      const sub = getSubmitterValues();
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ submitterPart: sub.part, submitterName: sub.name, songs: collectRows() }));
     } catch {}
   }
 
@@ -628,7 +794,13 @@
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return false;
       const data = JSON.parse(raw);
-      if (data.submitterName) document.getElementById('submitterName').value = data.submitterName;
+      if (useMemberDropdown && data.submitterPart) {
+        const partSel = document.getElementById('submitterPart');
+        partSel.value = data.submitterPart;
+        populateNameSelect(document.getElementById('submitterNameSelect'), bootData.members || [], partSel.value, data.submitterName || '');
+      } else if (!useMemberDropdown && data.submitterName) {
+        document.getElementById('submitterNameText').value = data.submitterName;
+      }
       if (Array.isArray(data.songs) && data.songs.length > 0) {
         data.songs.forEach(s => createSongRow(s));
         return true;
@@ -637,12 +809,16 @@
     return false;
   }
 
-  document.getElementById('submitterName').addEventListener('input', () => { pendingRequestId = ""; saveDraft(); });
   document.getElementById('addSongBtn').addEventListener('click', () => { createSongRow(); saveDraft(); });
   document.getElementById('clearDraftBtn').addEventListener('click', () => {
     if (!confirm('入力中の下書きをすべてクリアしますか？')) return;
     localStorage.removeItem(DRAFT_KEY);
-    document.getElementById('submitterName').value = '';
+    if (useMemberDropdown) {
+      document.getElementById('submitterPart').value = '';
+      populateNameSelect(document.getElementById('submitterNameSelect'), bootData.members || [], '');
+    } else {
+      document.getElementById('submitterNameText').value = '';
+    }
     songContainer.innerHTML = '';
     createSongRow();
   });
@@ -650,8 +826,9 @@
   submissionForm.addEventListener('submit', async e => {
     e.preventDefault();
     const submitBtn = document.getElementById('submitBtn');
-    const submitterName = document.getElementById('submitterName').value.trim();
-    const pin = document.getElementById('submitterPin').value.trim();
+    const sub = getSubmitterValues();
+    if (!sub.name) return alert('パートと投稿者名を選択（入力）してください。');
+
     const songs = collectRows().filter(s => s.title);
     if (songs.length === 0) return alert('少なくとも1曲は入力してください。');
 
@@ -661,12 +838,12 @@
     submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
 
     try {
-      const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName, pin, songs });
+      const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName: sub.name, pin: sub.pin, songs });
       if (!json.success) { alert('送信できませんでした：\n' + json.error); return; }
 
       pendingRequestId = "";
       localStorage.removeItem(DRAFT_KEY);
-      document.getElementById('manageName').value = submitterName;
+      syncManageSubmitter(sub.part, sub.name);
       apiPost({ action: 'getConfig' }).then(r => { if (r.success) bootData = r.data; }).catch(() => {});
 
       alert(json.duplicateIgnored ? 'すでに受け付け済みです。' : `${json.addedCount}曲を投稿しました！ありがとうございます。\n「投稿一覧を見る」からすぐ確認できます。`);
@@ -681,15 +858,14 @@
   });
 
   async function lookupMySubmissions() {
-    const submitterName = document.getElementById('manageName').value.trim();
-    const pin = document.getElementById('managePin').value.trim();
+    const m = getManageValues();
     const listEl = document.getElementById('mySubmissionsList');
     const quotaEl = document.getElementById('myQuotaInfo');
-    if (!submitterName || !pin) return alert('投稿者名とPINを入力してください。');
+    if (!m.name || !m.pin) return alert('パート・投稿者名とPINを入力してください。');
 
     listEl.innerHTML = `<div class="text-sm text-gray-500 py-4"><span class="loading-spinner mr-2"></span>確認中...</div>`;
     try {
-      const json = await apiPost({ action: 'getMySubmissions', submitterName, pin });
+      const json = await apiPost({ action: 'getMySubmissions', submitterName: m.name, pin: m.pin });
       if (!json.success) { listEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 text-sm rounded">${esc(json.error)}</div>`; quotaEl.classList.add('hidden'); return; }
       const items = json.items || [];
       const st = json.settings;
@@ -724,7 +900,7 @@
             if (!confirm(`「${item.title}」を取り下げますか？\n（閲覧一覧から消え、投稿枠が空きます）`)) return;
             wBtn.disabled = true; wBtn.textContent = '処理中...';
             try {
-              const r = await apiPost({ action: 'withdraw', submitterName, pin, submissionId: item.submissionId });
+              const r = await apiPost({ action: 'withdraw', submitterName: m.name, pin: m.pin, submissionId: item.submissionId });
               if (!r.success) return alert(r.error);
               alert('取り下げました。');
               apiPost({ action: 'getConfig' }).then(res => { if (res.success) bootData = res.data; }).catch(() => {});

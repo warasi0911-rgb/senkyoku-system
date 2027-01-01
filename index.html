@@ -180,6 +180,16 @@
   const songContainer = document.getElementById('songContainer');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   const norm = s => String(s || '').normalize('NFKC').replace(/[\s\u3000]+/g, '').toLowerCase();
+  const titleVariants = s => {
+    const raw = String(s || '').trim();
+    if (!raw) return [];
+    const set = new Set();
+    const add = v => { const n = norm(v); if (n.length >= 2) set.add(n); };
+    add(raw);
+    const parts = raw.split(/[／/]/);
+    if (parts.length > 1) parts.forEach(p => add(p));
+    return Array.from(set);
+  };
 
   async function apiPost(payload) {
     const res = await fetch(GAS_API_URL, {
@@ -392,9 +402,25 @@
     }
   }
 
+  function syncPriceLock(rowDiv) {
+    const salesType = rowDiv.querySelector('.song-sales-type').value;
+    const priceEl = rowDiv.querySelector('.song-price');
+    const isZeroFixed = (salesType === '所蔵（既存）' || salesType === '個人所有');
+    if (isZeroFixed) {
+      priceEl.value = '0';
+      priceEl.readOnly = true;
+      priceEl.classList.remove('bg-white');
+      priceEl.classList.add('bg-gray-100', 'text-gray-500');
+    } else {
+      priceEl.readOnly = false;
+      priceEl.classList.remove('bg-gray-100', 'text-gray-500');
+      priceEl.classList.add('bg-white');
+    }
+  }
+
   function applyOwnedToRow(rowDiv, o) {
     rowDiv.querySelector('.song-sales-type').value = '所蔵（既存）';
-    rowDiv.querySelector('.song-price').value = '0';
+    syncPriceLock(rowDiv);
     if (!rowDiv.querySelector('.song-composer').value.trim() && o.composer) rowDiv.querySelector('.song-composer').value = o.composer;
     if (!rowDiv.querySelector('.song-publisher').value.trim() && o.publisher) rowDiv.querySelector('.song-publisher').value = o.publisher;
     if (!rowDiv.querySelector('.song-grade').value.trim() && o.grade) rowDiv.querySelector('.song-grade').value = o.grade;
@@ -451,9 +477,12 @@
     }
 
     const recEl = rowDiv.querySelector('.recent-warning');
-    const recLabel = (songId && bootData.recentBySongId[songId]) || (nTitle && bootData.recentByNormTitle[nTitle]) || '';
+    const variants = titleVariants(title);
+    const recLabel = (songId && bootData.recentBySongId[songId]) ||
+      (variants.map(v => bootData.recentByNormTitle[v]).find(Boolean)) || '';
     if (recLabel) {
-      recEl.textContent = `⚠️ 参考：この曲は直近演奏履歴（${recLabel}）に該当します。応募自体は可能ですが、第1部選曲では原則対象外となります。`;
+      const exN = (bootData.settings && bootData.settings.excludeRecentN) || 6;
+      recEl.textContent = `⚠️ 参考：この曲は直近${exN}回の演奏履歴（${recLabel}）に該当します。応募自体は可能ですが、第1部選曲では原則対象外となります。`;
       recEl.classList.remove('hidden');
     } else {
       recEl.classList.add('hidden');
@@ -572,11 +601,8 @@
       checkRowWarnings(rowDiv);
     });
 
-    rowDiv.querySelector('.song-sales-type').addEventListener('change', e => {
-      const priceEl = rowDiv.querySelector('.song-price');
-      if (e.target.value === '所蔵（既存）' || e.target.value === '個人所有') {
-        priceEl.value = '0';
-      }
+    rowDiv.querySelector('.song-sales-type').addEventListener('change', () => {
+      syncPriceLock(rowDiv);
       checkRowWarnings(rowDiv);
     });
 
@@ -608,6 +634,7 @@
     if (d.publisherUrl !== undefined) rowDiv.querySelector('.publisher-url').value = d.publisherUrl || '';
     if (d.formation !== undefined) rowDiv.querySelector('.song-formation').value = d.formation || '';
     if (d.remarks !== undefined) rowDiv.querySelector('.song-remarks').value = d.remarks || '';
+    syncPriceLock(rowDiv);
     checkRowWarnings(rowDiv);
   }
 
@@ -673,6 +700,7 @@
   async function openPastSongModal(rowDiv) {
     activeModalRow = rowDiv;
     modal.classList.remove('hidden'); modal.classList.add('flex');
+    setTimeout(() => pastSearchInput.focus(), 0);
     if (!songsMasterCache) {
       pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500"><span class="loading-spinner mr-2"></span>楽曲ライブラリを読み込み中...</div>`;
       try {
@@ -697,10 +725,17 @@
         .some(v => String(v || '').toLowerCase().includes(kw));
     });
 
+    const hintEl = document.getElementById('modalHint');
     if (list.length === 0) {
+      hintEl.textContent = '該当する楽曲がありません（検索条件を変更してみてください）。';
       pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">該当する楽曲がありません</div>`;
       return;
     }
+
+    const shownCount = Math.min(list.length, 120);
+    hintEl.textContent = list.length > 120
+      ? `該当 ${list.length} 件中 上位 ${shownCount} 件を表示中（検索ワードで絞り込めます）。編成・音源が未登録の所蔵曲は選択後に「自動取得」で補完できます。`
+      : `該当 ${list.length} 件を表示中。過去曲と所蔵楽譜は自動で合体しています（編成・音源が未登録の所蔵曲は選択後に「自動取得」で補完可能）。`;
 
     pastSongResults.innerHTML = '';
     list.slice(0, 120).forEach(s => {
@@ -918,6 +953,11 @@
     }
   }
   document.getElementById('lookupBtn').addEventListener('click', lookupMySubmissions);
+  ['managePin', 'manageNameText'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); lookupMySubmissions(); }
+    });
+  });
 
   initPage();
 </script>

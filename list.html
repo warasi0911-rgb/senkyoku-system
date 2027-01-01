@@ -65,7 +65,7 @@
       <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="アニメ・ゲーム" checked>アニメ・ゲーム</label>
       <span class="text-gray-300 mx-1">|</span>
       <label class="inline-flex items-center gap-1 text-xs font-bold text-indigo-800 cursor-pointer"><input type="checkbox" id="onlyCarryCb">持越し曲のみ</label>
-      <label class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 cursor-pointer"><input type="checkbox" id="hideRecentCb">直近6回演奏済みを隠す</label>
+      <label class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 cursor-pointer"><input type="checkbox" id="hideRecentCb"><span id="hideRecentLabel">直近6回演奏済みを隠す</span></label>
     </div>
   </div>
 
@@ -91,6 +91,35 @@
     const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : '';
   };
+  const parseGradeScore = g => {
+    const s = String(g || '').normalize('NFKC').trim();
+    if (!s) return 99;
+    const numMatch = s.match(/(\d+(?:\.\d+)?)/);
+    if (numMatch) return parseFloat(numMatch[1]);
+    const starMatch = s.match(/([★☆]+)(\+?)/);
+    if (starMatch) return starMatch[1].length + (starMatch[2] ? 0.5 : 0);
+    return 99;
+  };
+
+  function updateQuickButtons() {
+    const checked = Array.from(document.querySelectorAll('.genre-cb:checked')).map(c => c.value);
+    const isAll = checked.length === PART1.length + PART2.length;
+    const isP1 = checked.length === PART1.length && PART1.every(g => checked.includes(g));
+    const isP2 = checked.length === PART2.length && PART2.every(g => checked.includes(g));
+    document.querySelectorAll('.quick-btn').forEach(btn => {
+      const m = btn.dataset.quick;
+      const active = (m === 'all' && isAll) || (m === 'p1' && isP1) || (m === 'p2' && isP2);
+      if (active) {
+        btn.className = 'quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-800 text-white';
+      } else if (m === 'p1') {
+        btn.className = 'quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-blue-100 text-blue-800 hover:bg-blue-200';
+      } else if (m === 'p2') {
+        btn.className = 'quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-pink-100 text-pink-800 hover:bg-pink-200';
+      } else {
+        btn.className = 'quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-200 text-gray-700 hover:bg-gray-300';
+      }
+    });
+  }
 
   async function loadList() {
     const box = document.getElementById('listContainer');
@@ -111,6 +140,10 @@
         vBtn.href = vUrl; vBtn.classList.remove('hidden');
       } else {
         vBtn.classList.add('hidden');
+      }
+
+      if (loadedSettings.excludeRecentN) {
+        document.getElementById('hideRecentLabel').textContent = `直近${loadedSettings.excludeRecentN}回演奏済みを隠す`;
       }
 
       const noteBar = document.getElementById('noteBar');
@@ -135,8 +168,15 @@
     const sortKey = document.getElementById('sortSelect').value;
     const checkedGenres = new Set(Array.from(document.querySelectorAll('.genre-cb:checked')).map(c => c.value));
 
+    const allGenresChecked = checkedGenres.size === PART1.length + PART2.length;
+
     const filtered = allItems.filter(it => {
-      if (!checkedGenres.has(it.category)) return false;
+      const knownCat = Object.prototype.hasOwnProperty.call(CAT_ORDER, it.category);
+      if (knownCat) {
+        if (!checkedGenres.has(it.category)) return false;
+      } else if (!allGenresChecked) {
+        return false;
+      }
       if (sales && it.salesType !== sales) return false;
       if (onlyCarry && it.submitType !== '前回持越し') return false;
       if (hideRecent && it.recentConcert) return false;
@@ -151,7 +191,7 @@
       if (sortKey === 'dur_asc') return (a.duration || '99:99:99').localeCompare(b.duration || '99:99:99');
       if (sortKey === 'dur_desc') return (b.duration || '00:00:00').localeCompare(a.duration || '00:00:00');
       if (sortKey === 'price_asc') return (a.estimatedPrice || 0) - (b.estimatedPrice || 0);
-      if (sortKey === 'grade_asc') return (parseFloat(a.grade) || 99) - (parseFloat(b.grade) || 99);
+      if (sortKey === 'grade_asc') return parseGradeScore(a.grade) - parseGradeScore(b.grade);
       if (sortKey === 'new_desc') return (b.submittedAt || '').localeCompare(a.submittedAt || '');
       const oA = CAT_ORDER[a.category] || 99, oB = CAT_ORDER[b.category] || 99;
       if (oA !== oB) return oA - oB;
@@ -175,7 +215,9 @@
       const yUrl = safeUrl(it.youtubeUrl);
       const pUrl = safeUrl(it.publisherUrl);
       const vid = ytId(yUrl);
-      const catColor = it.partGroup === '第1部系' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800';
+      const catColor = it.partGroup === '第1部系'
+        ? 'bg-blue-100 text-blue-800'
+        : (it.partGroup === '第2部系' ? 'bg-pink-100 text-pink-800' : 'bg-gray-100 text-gray-700');
       const salesColor = it.salesType === 'レンタル'
         ? 'bg-purple-100 text-purple-800'
         : (it.salesType === '所蔵（既存）'
@@ -189,7 +231,7 @@
       card.innerHTML = `
         <div class="p-4 flex-1">
           <div class="flex flex-wrap items-center gap-1.5 mb-2">
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${catColor}">${esc(it.category)}</span>
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${catColor}">${esc(it.category || 'ジャンル未設定')}</span>
             <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${salesColor}">${esc(it.salesType)}</span>
             ${ownedHit ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800">📦 所蔵候補あり${ownedHit.no ? ' (NO.' + esc(ownedHit.no) + ')' : ''}</span>` : ''}
             ${it.submitType === '前回持越し' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">🔁 前回持越し（${it.carryoverCount}回目${it.prevVotes ? '・' + esc(it.prevVotes) : ''}）</span>` : ''}
@@ -239,6 +281,7 @@
       document.querySelectorAll('.genre-cb').forEach(cb => {
         cb.checked = mode === 'all' || (mode === 'p1' && PART1.includes(cb.value)) || (mode === 'p2' && PART2.includes(cb.value));
       });
+      updateQuickButtons();
       render();
     });
   });
@@ -247,9 +290,10 @@
     document.getElementById(id).addEventListener('input', render);
     document.getElementById(id).addEventListener('change', render);
   });
-  document.querySelectorAll('.genre-cb').forEach(cb => cb.addEventListener('change', render));
+  document.querySelectorAll('.genre-cb').forEach(cb => cb.addEventListener('change', () => { updateQuickButtons(); render(); }));
   document.getElementById('reloadBtn').addEventListener('click', loadList);
 
+  updateQuickButtons();
   loadList();
 </script>
 </body>

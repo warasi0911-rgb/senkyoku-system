@@ -1,503 +1,619 @@
-
 <!DOCTYPE html>
 <html lang="ja">
-
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>選曲一括投稿システム（Firestore連携版）</title>
+  <title>轟音楽団 選曲公募フォーム</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    .suggest-list {
-      display: none;
-      position: absolute;
-      z-index: 10;
-      width: 100%;
-      max-height: 250px;
-      overflow-y: auto;
-      background-color: white;
-      border: 1px solid #d1d5db;
-      border-radius: 0.375rem;
-      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-    }
-
-    .suggest-item {
-      padding: 0.5rem 1rem;
-      cursor: pointer;
-      border-bottom: 1px solid #f3f4f6;
-    }
-
-    .suggest-item:hover {
-      background-color: #f3f4f6;
-    }
-
-    .new-song-fields {
-      display: none;
-    }
-
     .loading-spinner {
-      border: 3px solid #f3f4f6;
-      border-top: 3px solid #3b82f6;
-      border-radius: 50%;
-      width: 20px;
-      height: 20px;
-      animation: spin 1s linear infinite;
-      display: inline-block;
-      vertical-align: middle;
+      border: 3px solid #e5e7eb; border-top: 3px solid #2563eb;
+      border-radius: 50%; width: 18px; height: 18px;
+      animation: spin 1s linear infinite; display: inline-block; vertical-align: middle;
     }
-
-    @keyframes spin {
-      0% {
-        transform: rotate(0deg);
-      }
-
-      100% {
-        transform: rotate(360deg);
-      }
-    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   </style>
 </head>
+<body class="bg-gray-100 p-4 md:p-6 text-gray-800">
 
-<body class="bg-gray-100 p-6 text-gray-800">
+<div class="max-w-4xl mx-auto bg-white p-5 md:p-6 rounded-xl shadow-md">
+  <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b pb-4 mb-5">
+    <div>
+      <h1 class="text-2xl font-bold text-gray-900">轟音楽団 選曲公募フォーム</h1>
+      <p id="roundSubtitle" class="text-sm text-gray-500 mt-1">募集情報を読み込み中...</p>
+    </div>
+    <a href="./list.html" class="inline-flex items-center justify-center bg-emerald-600 text-white font-bold text-sm px-4 py-2 rounded-lg hover:bg-emerald-700 transition">
+      📋 投稿一覧を見る
+    </a>
+  </div>
 
-  <div class="max-w-4xl mx-auto bg-white p-6 rounded-lg shadow-md">
-    <h1 class="text-2xl font-bold mb-4 border-b pb-2">選曲公募 投稿フォームV.2</h1>
-    <div class="mb-6 p-4 bg-gray-50 border rounded-lg text-sm text-gray-700 space-y-3">
-      <p class="font-bold text-base">【投稿フォームの使い方】</p>
-      <ol class="list-decimal ml-5 space-y-2">
-        <li>
-          <strong class="font-semibold">URLで自動入力:</strong> 楽譜の出版社サイトのURLをURL欄に貼り付けて「自動取得」を押すと、情報が自動入力されます。<br>
-          <span class="text-xs text-blue-700 font-bold block mt-1">※対応サイト：ブレーン / フォスターミュージック / ロケットミュージック / ウィンズスコア /
-            ヤマハ / CAFUA</span>
-        </li>
-        <li><strong class="font-semibold">手入力・修正:</strong>
-          ジャンル欄の選択や、自動入力で反映されなかった記入欄は手入力してください。(URLのリンク欄は入力されたままにしてください)</li>
-        <li><strong class="font-semibold">必須項目の入力:</strong> 赤い<span
-            class="text-red-500 font-bold">*</span>がついている項目はすべて入力してください。</li>
-        <li>
-          <strong class="font-semibold">投稿後の情報の修正について（誰でも修正可能です）:</strong><br>
-          投稿した内容を修正したい場合は、下のボタンからスプレッドシートを開き、直接セルを書き換えてください。<br>
-          <span
-            class="text-red-600 font-bold">※重要：セルを書き換えた後は、必ず上部メニューの「⚙️システム管理」＞「📤データベースに反映する」を押して保存してください。</span><br>
-          <span
-            class="text-xs text-gray-500">（反映前に他の人が新しく投稿すると、修正中の文字がリセットされる場合があります。その場合はスプレッドシートの「ファイル」＞「変更履歴」から元の文字を確認できます）</span>
-        </li>
-        <li><strong class="font-semibold">締め切り：2026年9月12日(土) 23:59まで
-</li>
-        <li>
-      </ol>
-      <div class="pt-3">
-        <a href="https://docs.google.com/spreadsheets/d/1_wI-8SZ_GkftlJ29qPUJ7YFYSZe2XOQFsTB2rMdZEgo/edit?usp=drivesdk"
-          target="_blank"
-          class="inline-block bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition">
-          現在の投稿済みリストを確認・修正する（スプレッドシート）
-        </a>
+  <div class="flex border-b mb-5 gap-2">
+    <button type="button" id="tabSubmit" class="px-4 py-2 font-bold text-sm border-b-2 border-blue-600 text-blue-600">
+      📝 候補曲を投稿する
+    </button>
+    <button type="button" id="tabManage" class="px-4 py-2 font-bold text-sm border-b-2 border-transparent text-gray-500 hover:text-gray-800">
+      🗑️ 自分の投稿を確認・取り下げ
+    </button>
+  </div>
+
+  <div id="infoBanner" class="mb-5 p-4 bg-gray-50 border rounded-lg text-sm text-gray-700 space-y-2 hidden">
+    <p class="font-bold text-gray-900">【今回の募集条件・使い方】</p>
+    <ul id="conditionList" class="list-disc ml-5 space-y-1"></ul>
+    <p class="text-xs text-blue-700 font-bold pt-1">
+      ※URL自動取得の対応サイト：ブレーン / フォスターミュージック / ロケットミュージック / ウィンズスコア / ヤマハ / CAFUA
+    </p>
+    <p class="text-xs text-gray-500">
+      ※入力途中の内容はブラウザに下書き自動保存されます（PINは保存されません）。
+    </p>
+  </div>
+
+  <div id="closedBanner" class="hidden p-6 bg-red-50 border border-red-200 rounded-lg text-center my-6">
+    <h2 id="closedTitle" class="text-xl font-bold text-red-600 mb-2">現在、選曲公募は受付期間外です</h2>
+    <p id="closedDetail" class="text-sm text-gray-700 mb-4"></p>
+    <a href="./list.html" class="inline-block bg-emerald-600 text-white font-bold px-5 py-2 rounded-lg hover:bg-emerald-700 transition">
+      投稿済みリストを見る
+    </a>
+  </div>
+
+  <form id="submissionForm" class="hidden">
+    <div class="mb-5 p-4 bg-blue-50/50 border border-blue-200 rounded-lg">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-bold mb-1">投稿者名 <span class="text-red-500">*</span></label>
+          <input type="text" id="submitterName" required class="w-full border rounded p-2 bg-white" placeholder="例: 吹奏 太郎">
+          <p class="text-xs text-gray-500 mt-1">※閲覧一覧に記名で表示されます</p>
+        </div>
+        <div>
+          <label class="block text-sm font-bold mb-1">確認・取り下げ用PIN（4文字以上） <span class="text-red-500">*</span></label>
+          <input type="password" id="submitterPin" required minlength="4" class="w-full border rounded p-2 bg-white" placeholder="例: 1234">
+          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認に使います（忘れた場合は選曲係へ）</p>
+        </div>
       </div>
     </div>
-    <form id="submissionForm">
-      <div class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="text-lg font-bold">楽曲リスト</h2>
+      <button type="button" id="clearDraftBtn" class="text-xs text-gray-500 underline hover:text-red-600">下書きをクリア</button>
+    </div>
+
+    <div id="songContainer" class="space-y-5 mb-6"></div>
+
+    <div class="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 border-t pt-4">
+      <button type="button" id="addSongBtn" class="bg-blue-100 text-blue-700 px-4 py-2.5 rounded-lg hover:bg-blue-200 transition font-bold">
+        + 曲を追加する
+      </button>
+      <button type="submit" id="submitBtn" class="bg-blue-600 text-white px-7 py-2.5 rounded-lg hover:bg-blue-700 transition font-bold shadow">
+        投稿する
+      </button>
+    </div>
+  </form>
+
+  <div id="manageSection" class="hidden">
+    <div class="p-4 bg-gray-50 border rounded-lg mb-5">
+      <p class="text-sm text-gray-700 mb-3">投稿時に入力した「投稿者名」と「PIN」で、今回の有効な投稿を確認・取り下げできます。取り下げた曲は一覧から即非表示になり、投稿枠が空きます。</p>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
         <div>
-          <label class="block text-sm font-medium mb-1">投稿者名 <span class="text-red-500">*</span></label>
-          <input type="text" id="submitterName" required class="w-full border rounded p-2" placeholder="例: 吹奏 太郎">
+          <label class="block text-xs font-bold mb-1">投稿者名</label>
+          <input type="text" id="manageName" class="w-full border rounded p-2 text-sm bg-white" placeholder="例: 吹奏 太郎">
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">PIN／合言葉</label>
+          <input type="password" id="managePin" class="w-full border rounded p-2 text-sm bg-white" placeholder="4文字以上">
+        </div>
+        <button type="button" id="lookupBtn" class="bg-gray-800 text-white font-bold px-4 py-2 rounded-lg text-sm hover:bg-gray-900 transition">
+          確認する
+        </button>
+      </div>
+    </div>
+    <div id="myQuotaInfo" class="mb-3 text-sm font-bold text-blue-800 hidden"></div>
+    <div id="mySubmissionsList" class="space-y-3"></div>
+  </div>
+</div>
+
+<div id="pastSongModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
+    <div class="p-4 border-b flex items-center justify-between">
+      <h3 class="font-bold text-lg">📚 過去の楽曲マスターから引用</h3>
+      <button type="button" id="closeModalBtn" class="text-gray-500 hover:text-gray-800 font-bold text-xl px-2">✕</button>
+    </div>
+    <div class="p-4 border-b">
+      <input type="text" id="pastSearchInput" class="w-full border rounded-lg p-2 text-sm" placeholder="曲名・作編曲者・出版社で検索...">
+      <p class="text-xs text-gray-500 mt-1">選ぶと曲名〜楽器編成まで自動で入力されます（概算費用やジャンルは必要に応じて修正してください）。</p>
+    </div>
+    <div id="pastSongResults" class="p-4 overflow-y-auto flex-1 space-y-2"></div>
+  </div>
+</div>
+
+<script>
+  const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
+  const DRAFT_KEY = "todoroki_senkyoku_draft_v3";
+
+  let bootData = { settings: null, activeSongs: [], recentByNormTitle: {}, recentBySongId: {} };
+  let songsMasterCache = null;
+  let activeModalRow = null;
+  let pendingRequestId = "";
+
+  const songContainer = document.getElementById('songContainer');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const norm = s => String(s || '').normalize('NFKC').replace(/[\s\u3000]+/g, '').toLowerCase();
+
+  async function apiPost(payload) {
+    const res = await fetch(GAS_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(payload)
+    });
+    const text = await res.text();
+    try { return JSON.parse(text); }
+    catch { throw new Error("GASからの応答が不正です。デプロイ設定（全員アクセス可）を確認してください。"); }
+  }
+
+  function newRequestId() {
+    return (crypto && crypto.randomUUID) ? crypto.randomUUID() : ('req-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+  }
+
+  const tabSubmit = document.getElementById('tabSubmit');
+  const tabManage = document.getElementById('tabManage');
+  const submissionForm = document.getElementById('submissionForm');
+  const manageSection = document.getElementById('manageSection');
+  const closedBanner = document.getElementById('closedBanner');
+
+  tabSubmit.addEventListener('click', () => {
+    tabSubmit.className = "px-4 py-2 font-bold text-sm border-b-2 border-blue-600 text-blue-600";
+    tabManage.className = "px-4 py-2 font-bold text-sm border-b-2 border-transparent text-gray-500 hover:text-gray-800";
+    manageSection.classList.add('hidden');
+    if (bootData.settings && bootData.settings.isClosed) {
+      closedBanner.classList.remove('hidden'); submissionForm.classList.add('hidden');
+    } else {
+      closedBanner.classList.add('hidden'); submissionForm.classList.remove('hidden');
+    }
+  });
+
+  tabManage.addEventListener('click', () => {
+    tabManage.className = "px-4 py-2 font-bold text-sm border-b-2 border-blue-600 text-blue-600";
+    tabSubmit.className = "px-4 py-2 font-bold text-sm border-b-2 border-transparent text-gray-500 hover:text-gray-800";
+    submissionForm.classList.add('hidden'); closedBanner.classList.add('hidden');
+    manageSection.classList.remove('hidden');
+  });
+
+  async function initPage() {
+    try {
+      const json = await apiPost({ action: 'getConfig' });
+      if (!json.success) throw new Error(json.error);
+      bootData = json.data;
+      const st = bootData.settings;
+      document.getElementById('roundSubtitle').textContent = st.roundName + (st.closeAtLabel ? `（締切：${st.closeAtLabel}）` : '');
+
+      const ul = document.getElementById('conditionList');
+      ul.innerHTML = '';
+      const addLi = html => { const li = document.createElement('li'); li.innerHTML = html; ul.appendChild(li); };
+      if (st.closeAtLabel) addLi(`<strong>募集期間：</strong>${esc(st.openAtLabel || '受付中')} 〜 ${esc(st.closeAtLabel)}`);
+      if (st.maxTotal > 0) addLi(`<strong>1人あたり上限：</strong>合計 ${st.maxTotal} 曲まで`);
+      if (st.maxPart1 > 0) addLi(`<strong>第1部系上限（吹奏楽曲・オケ編曲）：</strong>${st.maxPart1} 曲まで`);
+      if (st.maxPart2 > 0) addLi(`<strong>第2部系上限（ポップス・映画・ミュージカル音楽・TV・アニメ/ゲーム）：</strong>${st.maxPart2} 曲まで`);
+      if (!st.maxTotal && !st.maxPart1 && !st.maxPart2) addLi(`<strong>1人あたり曲数上限：</strong>なし`);
+      if (st.budgetNote) addLi(`<strong>予算条件：</strong>${esc(st.budgetNote)}`);
+      if (st.formationNote) addLi(`<strong>編成上の前提条件：</strong>${esc(st.formationNote)}`);
+      addLi(`赤い<span class="text-red-500 font-bold">*</span>の項目は必須です。所蔵譜や金額不明の場合は概算費用に <code>0</code> を入力してください。`);
+      addLi(`提出後に修正・差し替えしたい場合は「自分の投稿を確認・取り下げ」から取り下げて出し直せます。`);
+      document.getElementById('infoBanner').classList.remove('hidden');
+
+      if (st.isClosed) {
+        closedBanner.classList.remove('hidden');
+        if (st.closedReason === 'before_open') {
+          document.getElementById('closedTitle').textContent = '募集開始前です';
+          document.getElementById('closedDetail').textContent = `開始日時：${st.openAtLabel}`;
+        } else {
+          document.getElementById('closedTitle').textContent = '📢 今回の選曲公募は締め切りました';
+          document.getElementById('closedDetail').textContent = st.closeAtLabel ? `締切日時：${st.closeAtLabel}` : 'たくさんのご応募ありがとうございました。';
+        }
+      } else {
+        submissionForm.classList.remove('hidden');
+        if (!restoreDraft()) createSongRow();
+      }
+    } catch (err) {
+      document.getElementById('roundSubtitle').textContent = '設定の読み込みに失敗しました';
+      alert(err.message);
+    }
+  }
+
+  function checkRowWarnings(rowDiv) {
+    const title = rowDiv.querySelector('.song-title').value.trim();
+    const songId = rowDiv.querySelector('.song-id').value.trim();
+    const nTitle = norm(title);
+
+    const dupEl = rowDiv.querySelector('.dup-warning');
+    const hitActive = nTitle.length >= 2 && (bootData.activeSongs || []).find(a =>
+      (songId && a.songId === songId) || a.normTitle === nTitle
+    );
+    if (hitActive) {
+      dupEl.textContent = `⚠️「${hitActive.title}」は今回の募集ですでに登録されています（${hitActive.submitType}）。別アレンジ等でなければ重複にご注意ください。`;
+      dupEl.classList.remove('hidden');
+    } else {
+      dupEl.classList.add('hidden');
+    }
+
+    const recEl = rowDiv.querySelector('.recent-warning');
+    const recLabel = (songId && bootData.recentBySongId[songId]) || (nTitle && bootData.recentByNormTitle[nTitle]) || '';
+    if (recLabel) {
+      recEl.textContent = `⚠️ 参考：この曲は直近演奏履歴（${recLabel}）に該当します。応募自体は可能ですが、第1部選曲では原則対象外となります。`;
+      recEl.classList.remove('hidden');
+    } else {
+      recEl.classList.add('hidden');
+    }
+  }
+
+  function createSongRow(initial = {}) {
+    const rowDiv = document.createElement('div');
+    rowDiv.className = "song-row p-4 border rounded-xl bg-gray-50 flex flex-col gap-3";
+    rowDiv.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-bold text-gray-700 row-label">候補曲</span>
+        <button type="button" class="remove-btn text-red-500 hover:text-red-700 text-xs font-bold px-2 py-1 rounded hover:bg-red-50">✕ この曲を削除</button>
+      </div>
+
+      <div class="bg-blue-50 p-3 rounded-lg border border-blue-200 flex flex-col md:flex-row gap-2 md:items-end">
+        <div class="flex-1">
+          <label class="block text-xs font-bold text-blue-900 mb-1">🔗 出版サイトURLで自動入力（未対応サイトや手入力時は空欄でも可）</label>
+          <input type="url" class="publisher-url w-full border rounded p-1.5 text-sm bg-white" placeholder="https://www.brain-shop.net/shop/g/g...">
+        </div>
+        <div class="flex gap-2">
+          <button type="button" class="fetch-btn bg-blue-600 text-white text-xs px-3 py-2 rounded-lg hover:bg-blue-700 font-bold whitespace-nowrap">自動取得</button>
+          <button type="button" class="past-btn bg-indigo-600 text-white text-xs px-3 py-2 rounded-lg hover:bg-indigo-700 font-bold whitespace-nowrap">📚 過去曲から引用</button>
         </div>
       </div>
 
-      <h2 class="text-lg font-bold mb-4">楽曲リスト</h2>
-      <div id="songContainer" class="space-y-4 mb-6"></div>
+      <input type="hidden" class="song-id">
+      <div class="dup-warning hidden p-2 bg-orange-50 border border-orange-300 text-orange-800 text-xs font-bold rounded"></div>
+      <div class="recent-warning hidden p-2 bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold rounded"></div>
 
-      <div class="flex justify-between items-center border-t pt-4">
-        <button type="button" id="addSongBtn"
-          class="bg-blue-100 text-blue-700 px-4 py-2 rounded hover:bg-blue-200 transition font-bold">
-          + 曲を追加する
-        </button>
-        <button type="submit"
-          class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition font-bold shadow">
-          一括投稿する
-        </button>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div class="md:col-span-2">
+          <label class="block text-xs font-bold mb-1">曲名 <span class="text-red-500">*</span></label>
+          <input type="text" class="song-title w-full border rounded p-2 text-sm bg-white" required autocomplete="off">
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">ジャンル <span class="text-red-500">*</span></label>
+          <select class="song-category w-full border rounded p-2 text-sm bg-white" required>
+            <option value="吹奏楽曲">吹奏楽曲（第1部系）</option>
+            <option value="オケ編曲">オケ編曲（第1部系）</option>
+            <option value="ポップス">ポップス（第2部系）</option>
+            <option value="映画・ミュージカル音楽">映画・ミュージカル音楽（第2部系）</option>
+            <option value="テレビ音楽">テレビ音楽（第2部系）</option>
+            <option value="アニメ・ゲーム">アニメ・ゲーム（第2部系）</option>
+          </select>
+        </div>
       </div>
-    </form>
-  </div>
 
-  <script type="module">
-    // Firebase SDKのインポート
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-    import { getFirestore, collection, doc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold mb-1">作編曲者 <span class="text-red-500">*</span></label>
+          <input type="text" class="song-composer w-full border rounded p-2 text-sm bg-white" required placeholder="例: A.リード / 編曲: 〇〇">
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">出版社 <span class="text-red-500">*</span></label>
+          <input type="text" class="song-publisher w-full border rounded p-2 text-sm bg-white" required placeholder="例: ブレーン">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-bold mb-1">区分 <span class="text-red-500">*</span></label>
+            <select class="song-sales-type w-full border rounded p-2 text-sm bg-white" required>
+              <option value="購入">購入</option>
+              <option value="レンタル">レンタル</option>
+              <option value="所蔵（既存）">所蔵（既存）</option>
+              <option value="不明・要確認">不明・要確認</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">概算費用(円) <span class="text-red-500">*</span></label>
+            <input type="number" min="0" class="song-price w-full border rounded p-2 text-sm bg-white" required placeholder="27720">
+          </div>
+        </div>
+      </div>
 
-    // Firebase設定
-    const firebaseConfig = {
-      apiKey: "AIzaSyCvwE3mI8w21SPZXecsFLBR6ma-L6COS9Q",
-      authDomain: "senkyoku-system.firebaseapp.com",
-      projectId: "senkyoku-system",
-      storageBucket: "senkyoku-system.firebasestorage.app",
-      messagingSenderId: "309972386962",
-      appId: "1:309972386962:web:1b8b2aa3b39b4133c6d24b"
-    };
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold mb-1">グレード <span class="text-red-500">*</span></label>
+          <input type="text" class="song-grade w-full border rounded p-2 text-sm bg-white" required placeholder="例: 4">
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">演奏時間 <span class="text-red-500">*</span></label>
+          <input type="text" class="song-duration w-full border rounded p-2 text-sm bg-white" required placeholder="例: 09:30 / 9分30秒">
+        </div>
+        <div>
+          <label class="block text-xs font-bold mb-1">参考音源 YouTube URL <span class="text-red-500">*</span></label>
+          <input type="url" class="song-youtube w-full border rounded p-2 text-sm bg-white" required placeholder="https://www.youtube.com/watch?v=...">
+        </div>
+      </div>
 
-    // FirebaseとFirestoreの初期化
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+      <div>
+        <label class="block text-xs font-bold mb-1">楽器編成 <span class="text-red-500">*</span></label>
+        <textarea class="song-formation w-full border rounded p-2 text-xs font-mono leading-relaxed bg-white" rows="4" required placeholder="Piccolo&#10;Flute 1&#10;Flute 2..."></textarea>
+      </div>
 
+      <div>
+        <label class="block text-xs font-bold text-gray-700 mb-1">備考（編成・技術面の懸念点など・任意）</label>
+        <textarea class="song-remarks w-full border rounded p-2 text-sm bg-white" rows="2" placeholder="例：ソロが多い、ハイトーンあり、打楽器人数要確認 など"></textarea>
+      </div>
+    `;
 
-    
-    // ==========================================
-    // ★自動締め切り日時の設定（日本時間）
-    // 形式: "年-月-日T時:分:秒+09:00"
-    // 例: 2026年9月30日の23時59分59秒に締め切る場合
-    // ==========================================
-    const IS_CLOSED = false; // ★緊急停止したい時だけ true にする
-    const DEADLINE = new Date("2026-09-12T23:59:59+09:00");
+    fillRow(rowDiv, initial);
 
-    // 現在時刻が締め切りを過ぎているかを判定する関数
-    function isClosed() {
-      return new Date() > DEADLINE;
-    }
-    // マスターデータの準備
-    const masterSongs = [
-      { id: "s001", title: "アルメニアン・ダンス パート1", composer: "A. リード", kana: "アルメニアンダンス" },
-      { id: "s002", title: "宝島", composer: "和泉 宏隆", kana: "タカラジマ" }
-    ];
-    const alreadySubmittedSongs = ["s001"];
-
-    const songContainer = document.getElementById('songContainer');
-    let rowCount = 0;
-
-    // GASのAPI URLを固定
-    const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
-
-    // ==========================================
-    // 楽曲入力行の追加
-    // ==========================================
-    function createSongRow() {
-      rowCount++;
-      const rowDiv = document.createElement('div');
-      rowDiv.className = "p-4 border rounded bg-gray-50 relative flex flex-col gap-3";
-
-      rowDiv.innerHTML = `
-            <div class="bg-blue-50 p-3 rounded border border-blue-200 flex flex-col md:flex-row gap-2 items-center">
-                <div class="flex-1 w-full">
-                    <label class="block text-xs font-bold text-blue-800 mb-1">🔗 出版サイトのURLを貼ると自動入力されます。自動入力されなかった欄は手入力してください</label>
-                    <input type="url" class="publisher-url w-full border rounded p-1.5 text-sm bg-white" placeholder="https://www.brain-shop.net/shop/g/g...">
-                </div>
-                <div class="w-full md:w-auto pt-4">
-                    <button type="button" class="fetch-btn bg-blue-600 text-white text-xs px-4 py-2 rounded hover:bg-blue-700 transition whitespace-nowrap font-bold">
-                        自動取得する
-                    </button>
-                </div>
-            </div>
-
-            <div class="flex flex-col md:flex-row gap-4 items-end">
-                <div class="flex-1 w-full relative">
-                    <label class="block text-sm font-medium mb-1">曲名 <span class="text-red-500">*</span></label>
-                    <input type="text" class="song-title w-full border rounded p-2 focus:ring-2 focus:ring-blue-500" required autocomplete="off">
-                    <input type="hidden" class="song-id">
-                    <div class="suggest-list title-suggest"></div>
-                    <div class="duplicate-warning text-orange-600 text-xs font-bold mt-1 hidden">⚠️ この曲は既に他のメンバーから推薦されています</div>
-                </div>
-                <div class="flex-1 w-full relative">
-                    <label class="block text-sm font-medium mb-1">作曲者 / 編曲者 <span class="text-red-500">*</span></label>
-                    <input type="text" class="song-composer w-full border rounded p-2 focus:ring-2 focus:ring-blue-500" autocomplete="off" required>
-                </div>
-                <div class="w-full md:w-40">
-                    <label class="block text-sm font-medium mb-1">ジャンル</label>
-                    <select class="song-category w-full border rounded p-2 bg-white">
-                        <option value="吹奏楽曲">吹奏楽曲</option>
-                        <option value="オケ編曲">オケ編曲</option>
-                        <option value="ポップス">ポップス</option>
-                        <option value="映画・ミュージカル音楽">映画音楽・ミュージカル音楽</option>
-                        <option value="テレビ音楽">テレビ音楽</option>
-                        <option value="アニメ・ゲーム">アニメ・ゲーム</option>
-                    </select>
-                </div>
-                <div>
-                    <button type="button" class="text-red-500 hover:text-red-700 p-2 font-bold remove-btn" title="削除">✕</button>
-                </div>
-            </div>
-
-            <div class="mt-1 p-3 bg-white border rounded text-sm">
-                <p class="text-xs font-bold text-gray-500 mb-2">その他詳細データ</p>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
-                    <div>
-                        <label class="block text-xs text-gray-600 mb-1">グレード <span class="text-red-500">*</span></label>
-                        <input type="text" class="song-grade w-full border rounded p-1.5 text-xs" required>
-                    </div>
-                    <div>
-                        <label class="block text-xs text-gray-600 mb-1">演奏時間 <span class="text-red-500">*</span></label>
-                        <input type="text" class="song-duration w-full border rounded p-1.5 text-xs" required>
-                    </div>
-                    <div>
-                        <label class="block text-xs text-gray-600 mb-1">YouTube URL <span class="text-red-500">*</span></label>
-                        <input type="url" class="song-youtube w-full border rounded p-1.5 text-xs" required>
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-xs text-gray-600 mb-1">楽器編成 <span class="text-red-500">*</span></label>
-                    <textarea class="song-formation w-full border rounded p-2 text-xs font-mono leading-relaxed" rows="5" placeholder="Piccolo\nFlute 1\nFlute 2..." required></textarea>
-                </div>
-
-                <div class="mt-2 p-3 bg-white border rounded text-sm">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 mb-1">備考（編成・技術面の懸念点など）</label>
-                        <textarea class="song-remarks w-full border rounded p-2 text-sm" rows="2" placeholder=""></textarea>
-                    </div>
-                </div>
-            </div>
-        `;
-
-      rowDiv.querySelector('.remove-btn').addEventListener('click', () => {
-        if (songContainer.children.length > 1) rowDiv.remove();
-      });
-
-      const fetchBtn = rowDiv.querySelector('.fetch-btn');
-      const urlInput = rowDiv.querySelector('.publisher-url');
-      fetchBtn.addEventListener('click', () => {
-        fetchSongDataFromURL(urlInput.value, rowDiv, fetchBtn);
-      });
-
-      setupSuggest(rowDiv);
-      songContainer.appendChild(rowDiv);
-    }
-
-    // ==========================================
-    // URLから情報を自動取得
-    // ==========================================
-    async function fetchSongDataFromURL(url, rowDiv, btn) {
-      if (!GAS_API_URL) return alert("GASのURLが設定されていません。");
-      if (!url) return alert("出版社URLを入力してください。");
-
-      const originalText = btn.textContent;
-      btn.disabled = true;
-      btn.innerHTML = `<span class="loading-spinner"></span> 取得中...`;
-
-      try {
-        const response = await fetch(GAS_API_URL, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({ url: url })
-        });
-        const result = await response.json();
-
-        if (result.success && result.data) {
-          const d = result.data;
-          rowDiv.querySelector('.song-title').value = d.title || "";
-          let composerText = d.composer || "";
-          if (d.arranger) composerText += ` (編曲: ${d.arranger})`;
-          rowDiv.querySelector('.song-composer').value = composerText;
-          rowDiv.querySelector('.song-grade').value = d.grade || "";
-          rowDiv.querySelector('.song-duration').value = d.duration || "";
-          rowDiv.querySelector('.song-youtube').value = d.youtubeUrl || "";
-          rowDiv.querySelector('.song-formation').value = d.formation || "";
-          rowDiv.querySelector('.duplicate-warning').classList.add('hidden');
-        } else {
-          alert("情報の取得に失敗しました: " + (result.error || "不明なエラー"));
-        }
-      } catch (err) {
-        console.error(err);
-        alert("通信エラーが発生しました。");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = originalText;
-      }
-    }
-
-    // ==========================================
-    // サジェスト機能（曲名のみ）
-    // ==========================================
-    function setupSuggest(rowDiv) {
-      const titleInput = rowDiv.querySelector('.song-title');
-      const idInput = rowDiv.querySelector('.song-id');
-      const composerInput = rowDiv.querySelector('.song-composer');
-      const titleSuggest = rowDiv.querySelector('.title-suggest');
-      const warningMsg = rowDiv.querySelector('.duplicate-warning');
-
-      const checkDuplicate = (songId) => {
-        if (alreadySubmittedSongs.includes(songId)) warningMsg.classList.remove('hidden');
-        else warningMsg.classList.add('hidden');
-      };
-
-      const checkIsNewSong = () => {
-        const keyword = titleInput.value.trim();
-        if (!idInput.value && keyword.length > 0) {
-          warningMsg.classList.add('hidden');
-        }
-      };
-
-      titleInput.addEventListener('input', function () {
-        const keyword = this.value.trim().toLowerCase();
-        titleSuggest.innerHTML = ''; idInput.value = ''; warningMsg.classList.add('hidden');
-        checkIsNewSong();
-        if (keyword.length === 0) { titleSuggest.style.display = 'none'; return; }
-
-        const matchedSongs = masterSongs.filter(song =>
-          song.title.toLowerCase().includes(keyword) || song.kana.includes(keyword) || song.composer.toLowerCase().includes(keyword)
-        );
-
-        if (matchedSongs.length > 0) {
-          matchedSongs.forEach(song => {
-            const item = document.createElement('div');
-            item.className = 'suggest-item';
-            item.innerHTML = `<div class="font-bold">${song.title}</div><div class="text-xs text-gray-500">${song.composer}</div>`;
-            item.addEventListener('click', (e) => {
-              e.stopPropagation();
-              titleInput.value = song.title;
-              composerInput.value = song.composer;
-              idInput.value = song.id;
-              titleSuggest.style.display = 'none';
-              checkDuplicate(song.id);
-              checkIsNewSong();
-            });
-            titleSuggest.appendChild(item);
-          });
-          titleSuggest.style.display = 'block';
-        } else titleSuggest.style.display = 'none';
-      });
-
-      document.addEventListener('click', function (e) {
-        if (e.target !== titleInput && !titleSuggest.contains(e.target)) {
-          titleSuggest.style.display = 'none';
-          checkIsNewSong();
-        }
-      });
-    }
-
-    // ==========================================
-    // 演奏時間を hh:mm:ss に自動整形する関数
-    // ==========================================
-    function formatDuration(input) {
-      if (!input) return "";
-      // 全角数字を半角に変換
-      let s = input.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
-      let h = 0, m = 0, sec = 0;
-
-      if (s.includes(':')) {
-        let parts = s.replace(/[^0-9:]/g, '').split(':');
-        if (parts.length >= 3) {
-          h = parseInt(parts[0]) || 0; m = parseInt(parts[1]) || 0; sec = parseInt(parts[2]) || 0;
-        } else if (parts.length === 2) {
-          m = parseInt(parts[0]) || 0; sec = parseInt(parts[1]) || 0;
-        }
-      } else {
-        let matchH = s.match(/([0-9]+)\s*時間/); if (matchH) h = parseInt(matchH[1]);
-        let matchM = s.match(/([0-9]+)\s*分/); if (matchM) m = parseInt(matchM[1]);
-        let matchS = s.match(/([0-9]+)\s*秒/); if (matchS) sec = parseInt(matchS[1]);
-
-        if (!matchH && !matchM && !matchS) {
-          let matchNum = s.match(/^[^0-9]*([0-9]+)[^0-9]*$/);
-          if (matchNum) m = parseInt(matchNum[1]);
-        }
-      }
-
-      if (sec >= 60) { m += Math.floor(sec / 60); sec = sec % 60; }
-      if (m >= 60) { h += Math.floor(m / 60); m = m % 60; }
-
-      const pad = (num) => String(num).padStart(2, '0');
-      return `${pad(h)}:${pad(m)}:${pad(sec)}`;
-    }
-
-    // ==========================================
-    // 起動時の処理
-    // ==========================================
-    document.getElementById('addSongBtn').addEventListener('click', createSongRow);
-  window.addEventListener('DOMContentLoaded', () => {
-      // 締め切り時刻を過ぎている場合の表示切り替え
-      if (isClosed()) {
-        document.getElementById('submissionForm').style.display = 'none'; // フォームを隠す
-        
-        // 締め切り案内のメッセージ枠を作成
-        const closedMsg = document.createElement('div');
-        closedMsg.className = "p-6 bg-red-50 border border-red-200 rounded-lg text-center my-6";
-        closedMsg.innerHTML = `
-          <h2 class="text-xl font-bold text-red-600 mb-2">📢 今年度の選曲公募は締め切りました</h2>
-          <p class="text-sm text-gray-700 mb-1">受付期間が終了したため、新規の投稿は受け付けておりません。<br>たくさんのご応募ありがとうございました！</p>
-          <p class="text-xs text-gray-500">（締切日時：${DEADLINE.toLocaleString('ja-JP')}）</p>
-        `;
-        document.getElementById('submissionForm').parentNode.insertBefore(closedMsg, document.getElementById('submissionForm'));
-      } else {
-        createSongRow(); // 受付時間内の場合は通常通り入力欄を表示
-      }
+    rowDiv.querySelector('.remove-btn').addEventListener('click', () => {
+      if (songContainer.children.length > 1) { rowDiv.remove(); updateRowLabels(); saveDraft(); }
+      else alert('最低1曲の入力欄が必要です。');
     });
-    // ==========================================
-    // Firestoreへの保存処理（バッチ処理）
-    // ==========================================
-    document.getElementById('submissionForm').addEventListener('submit', async function (e) {
-      e.preventDefault();
- // ★追加：送信ボタンを押した瞬間に時間を過ぎていないかチェック
-      if (isClosed()) {
-        alert("申し訳ありません。受付時間を過ぎたため、送信できませんでした。");
-        location.reload(); // 画面を再読み込みして締め切りメッセージに切り替える
+    rowDiv.querySelector('.fetch-btn').addEventListener('click', e => {
+      fetchFromUrl(rowDiv.querySelector('.publisher-url').value.trim(), rowDiv, e.currentTarget);
+    });
+    rowDiv.querySelector('.past-btn').addEventListener('click', () => openPastSongModal(rowDiv));
+
+    rowDiv.querySelector('.song-title').addEventListener('input', () => {
+      rowDiv.querySelector('.song-id').value = '';
+      checkRowWarnings(rowDiv);
+    });
+
+    rowDiv.querySelector('.song-sales-type').addEventListener('change', e => {
+      const priceEl = rowDiv.querySelector('.song-price');
+      if (e.target.value === '所蔵（既存）' && priceEl.value === '') priceEl.value = '0';
+    });
+
+    rowDiv.addEventListener('input', () => { pendingRequestId = ""; saveDraft(); });
+    songContainer.appendChild(rowDiv);
+    updateRowLabels();
+  }
+
+  function updateRowLabels() {
+    Array.from(songContainer.children).forEach((el, i) => {
+      el.querySelector('.row-label').textContent = `候補曲 ${i + 1}`;
+    });
+  }
+
+  function fillRow(rowDiv, d = {}) {
+    if (d.songId !== undefined) rowDiv.querySelector('.song-id').value = d.songId || '';
+    if (d.title !== undefined) rowDiv.querySelector('.song-title').value = d.title || '';
+    if (d.composer !== undefined) rowDiv.querySelector('.song-composer').value = d.composer || '';
+    if (d.category) {
+      const cat = d.category === '映画音楽' ? '映画・ミュージカル音楽' : d.category;
+      rowDiv.querySelector('.song-category').value = cat;
+    }
+    if (d.publisher !== undefined) rowDiv.querySelector('.song-publisher').value = d.publisher || '';
+    if (d.salesType) rowDiv.querySelector('.song-sales-type').value = d.salesType;
+    if (d.estimatedPrice !== undefined && d.estimatedPrice !== '') rowDiv.querySelector('.song-price').value = d.estimatedPrice;
+    if (d.grade !== undefined) rowDiv.querySelector('.song-grade').value = d.grade || '';
+    if (d.duration !== undefined) rowDiv.querySelector('.song-duration').value = d.duration || '';
+    if (d.youtubeUrl !== undefined) rowDiv.querySelector('.song-youtube').value = d.youtubeUrl || '';
+    if (d.publisherUrl !== undefined) rowDiv.querySelector('.publisher-url').value = d.publisherUrl || '';
+    if (d.formation !== undefined) rowDiv.querySelector('.song-formation').value = d.formation || '';
+    if (d.remarks !== undefined) rowDiv.querySelector('.song-remarks').value = d.remarks || '';
+    checkRowWarnings(rowDiv);
+  }
+
+  async function fetchFromUrl(url, rowDiv, btn) {
+    if (!url) return alert('出版サイトのURLを入力してください。');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="loading-spinner"></span> 取得中`;
+    try {
+      const json = await apiPost({ action: 'scrape', url });
+      if (!json.success) return alert('自動取得に失敗しました：' + json.error);
+      const d = json.data;
+      let comp = d.composer || '';
+      if (d.arranger) comp += (comp ? ` / 編曲: ${d.arranger}` : d.arranger);
+      fillRow(rowDiv, {
+        songId: '',
+        title: d.title, composer: comp, publisher: d.publisher,
+        salesType: d.salesType || '購入',
+        estimatedPrice: d.estimatedPrice || '',
+        grade: d.grade, duration: d.duration,
+        youtubeUrl: d.youtubeUrl, publisherUrl: d.publisherUrl || url, formation: d.formation
+      });
+      pendingRequestId = "";
+      saveDraft();
+    } catch (e) { alert('通信エラー: ' + e.message); }
+    finally { btn.disabled = false; btn.textContent = orig; }
+  }
+
+  const modal = document.getElementById('pastSongModal');
+  const pastSearchInput = document.getElementById('pastSearchInput');
+  const pastSongResults = document.getElementById('pastSongResults');
+
+  async function openPastSongModal(rowDiv) {
+    activeModalRow = rowDiv;
+    modal.classList.remove('hidden'); modal.classList.add('flex');
+    if (!songsMasterCache) {
+      pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500"><span class="loading-spinner mr-2"></span>過去曲リストを読み込み中...</div>`;
+      try {
+        const json = await apiPost({ action: 'getSongsMaster' });
+        if (!json.success) throw new Error(json.error);
+        songsMasterCache = json.data.songs || [];
+      } catch (e) {
+        pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-red-600">${esc(e.message)}</div>`;
         return;
       }
-      const submitterName = document.getElementById('submitterName').value.trim();
-      const submitBtn = this.querySelector('button[type="submit"]');
-      const originalBtnText = submitBtn.textContent;
+    }
+    renderPastSongs();
+  }
 
-      submitBtn.disabled = true;
-      submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
-
-      try {
-        const batch = writeBatch(db);
-        const submissionsRef = collection(db, "Submissions");
-
-        let songCount = 0;
-
-        Array.from(songContainer.children).forEach(row => {
-          const title = row.querySelector('.song-title').value.trim();
-          if (!title) return;
-
-          songCount++;
-          const newDocRef = doc(submissionsRef);
-　　　　　const songData = {
-            submitterName: submitterName,
-            songId: row.querySelector('.song-id').value || null,
-            title: title,
-            composer: row.querySelector('.song-composer').value.trim(),
-            category: row.querySelector('.song-category').value,
-            grade: row.querySelector('.song-grade').value.trim(),
-            duration: formatDuration(row.querySelector('.song-duration').value.trim()),
-            youtubeUrl: row.querySelector('.song-youtube').value.trim(),
-            publisherUrl: row.querySelector('.publisher-url').value.trim(), // ★この1行を追加！
-            remarks: row.querySelector('.song-remarks').value.trim(),
-            formation: row.querySelector('.song-formation').value.trim(),
-            submittedAt: serverTimestamp() 
-          };
-             batch.set(newDocRef, songData);
-        });
-
-        if (songCount === 0) {
-          alert("少なくとも1曲は入力してください。");
-          submitBtn.disabled = false;
-          submitBtn.textContent = originalBtnText;
-          return;
-        }
-
-        // バッチ書き込みを実行
-        await batch.commit();
-
-        // スプレッドシート即時同期の合図を送る
-        if (typeof GAS_API_URL !== 'undefined') {
-          fetch(GAS_API_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: JSON.stringify({ action: "sync" })
-          }).catch(err => console.error("スプレッドシート即時同期エラー:", err));
-        }
-
-        alert(`${songCount}曲のデータを送信しました！ありがとうございます。`);
-
-        // フォームをリセットして初期状態に戻す
-        this.reset();
-        songContainer.innerHTML = '';
-        createSongRow();
-
-      } catch (error) {
-        console.error("Firebase保存エラー: ", error);
-        alert("エラーが発生しました。通信環境を確認してもう一度お試しください。");
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = originalBtnText;
-      }
+  function renderPastSongs() {
+    const kw = pastSearchInput.value.trim().toLowerCase();
+    const list = (songsMasterCache || []).filter(s =>
+      !kw || [s.title, s.composer, s.publisher, s.category].some(v => String(v || '').toLowerCase().includes(kw))
+    );
+    if (list.length === 0) {
+      pastSongResults.innerHTML = `<div class="text-center py-6 text-sm text-gray-500">該当する過去曲がありません</div>`;
+      return;
+    }
+    pastSongResults.innerHTML = '';
+    list.slice(0, 100).forEach(s => {
+      const isAlreadyActive = (bootData.activeSongs || []).some(a => (s.songId && a.songId === s.songId) || a.normTitle === norm(s.title));
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = "w-full text-left p-3 border rounded-lg hover:bg-indigo-50 transition";
+      card.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-bold text-sm text-gray-900">${esc(s.title)}</span>
+          ${s.category ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">${esc(s.category)}</span>` : ''}
+          ${isAlreadyActive ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">今回登録済み</span>` : ''}
+          ${s.recentConcert ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">⚠ 直近演奏:${esc(s.recentConcert)}</span>` : ''}
+        </div>
+        <div class="text-xs text-gray-600 mt-1">${esc(s.composer)} ${s.publisher ? `／ ${esc(s.publisher)}` : ''} ${s.duration ? `／ ${esc(s.duration)}` : ''}</div>
+      `;
+      card.addEventListener('click', () => {
+        if (activeModalRow) { fillRow(activeModalRow, s); pendingRequestId = ""; saveDraft(); }
+        closeModal();
+      });
+      pastSongResults.appendChild(card);
     });
-  </script>
+  }
 
+  function closeModal() { modal.classList.add('hidden'); modal.classList.remove('flex'); activeModalRow = null; }
+  document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+  pastSearchInput.addEventListener('input', renderPastSongs);
+  modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+
+  function collectRows() {
+    return Array.from(songContainer.children).map(row => ({
+      songId: row.querySelector('.song-id').value.trim(),
+      title: row.querySelector('.song-title').value.trim(),
+      composer: row.querySelector('.song-composer').value.trim(),
+      category: row.querySelector('.song-category').value,
+      publisher: row.querySelector('.song-publisher').value.trim(),
+      salesType: row.querySelector('.song-sales-type').value,
+      estimatedPrice: row.querySelector('.song-price').value.trim(),
+      grade: row.querySelector('.song-grade').value.trim(),
+      duration: row.querySelector('.song-duration').value.trim(),
+      youtubeUrl: row.querySelector('.song-youtube').value.trim(),
+      publisherUrl: row.querySelector('.publisher-url').value.trim(),
+      formation: row.querySelector('.song-formation').value.trim(),
+      remarks: row.querySelector('.song-remarks').value.trim()
+    }));
+  }
+
+  function saveDraft() {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ submitterName: document.getElementById('submitterName').value, songs: collectRows() }));
+    } catch {}
+  }
+
+  function restoreDraft() {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (data.submitterName) document.getElementById('submitterName').value = data.submitterName;
+      if (Array.isArray(data.songs) && data.songs.length > 0) {
+        data.songs.forEach(s => createSongRow(s));
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  document.getElementById('submitterName').addEventListener('input', () => { pendingRequestId = ""; saveDraft(); });
+  document.getElementById('addSongBtn').addEventListener('click', () => { createSongRow(); saveDraft(); });
+  document.getElementById('clearDraftBtn').addEventListener('click', () => {
+    if (!confirm('入力中の下書きをすべてクリアしますか？')) return;
+    localStorage.removeItem(DRAFT_KEY);
+    document.getElementById('submitterName').value = '';
+    songContainer.innerHTML = '';
+    createSongRow();
+  });
+
+  submissionForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const submitBtn = document.getElementById('submitBtn');
+    const submitterName = document.getElementById('submitterName').value.trim();
+    const pin = document.getElementById('submitterPin').value.trim();
+    const songs = collectRows().filter(s => s.title);
+    if (songs.length === 0) return alert('少なくとも1曲は入力してください。');
+
+    if (!pendingRequestId) pendingRequestId = newRequestId();
+    submitBtn.disabled = true;
+    const origText = submitBtn.textContent;
+    submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
+
+    try {
+      const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName, pin, songs });
+      if (!json.success) { alert('送信できませんでした：\n' + json.error); return; }
+
+      pendingRequestId = "";
+      localStorage.removeItem(DRAFT_KEY);
+      document.getElementById('manageName').value = submitterName;
+      apiPost({ action: 'getConfig' }).then(r => { if (r.success) bootData = r.data; }).catch(() => {});
+
+      alert(json.duplicateIgnored ? 'すでに受け付け済みです。' : `${json.addedCount}曲を投稿しました！ありがとうございます。\n「投稿一覧を見る」からすぐ確認できます。`);
+      songContainer.innerHTML = '';
+      createSongRow();
+    } catch (err) {
+      alert('通信エラーが発生しました。下書きは残っているため、そのままもう一度送信ボタンを押してください。\n' + err.message);
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origText;
+    }
+  });
+
+  async function lookupMySubmissions() {
+    const submitterName = document.getElementById('manageName').value.trim();
+    const pin = document.getElementById('managePin').value.trim();
+    const listEl = document.getElementById('mySubmissionsList');
+    const quotaEl = document.getElementById('myQuotaInfo');
+    if (!submitterName || !pin) return alert('投稿者名とPINを入力してください。');
+
+    listEl.innerHTML = `<div class="text-sm text-gray-500 py-4"><span class="loading-spinner mr-2"></span>確認中...</div>`;
+    try {
+      const json = await apiPost({ action: 'getMySubmissions', submitterName, pin });
+      if (!json.success) { listEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 text-sm rounded">${esc(json.error)}</div>`; quotaEl.classList.add('hidden'); return; }
+      const items = json.items || [];
+      const st = json.settings;
+      const p1 = items.filter(i => i.partGroup === '第1部系').length;
+      const p2 = items.filter(i => i.partGroup === '第2部系').length;
+      quotaEl.textContent = `現在の有効投稿：合計 ${items.length}曲` + (st.maxTotal > 0 ? ` / 上限${st.maxTotal}曲` : '') +
+        `（第1部系 ${p1}曲${st.maxPart1 > 0 ? `/上限${st.maxPart1}` : ''}・第2部系 ${p2}曲${st.maxPart2 > 0 ? `/上限${st.maxPart2}` : ''}）`;
+      quotaEl.classList.remove('hidden');
+
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="p-4 bg-gray-50 border rounded text-sm text-gray-600">今回の有効な投稿はありません。</div>`;
+        return;
+      }
+      listEl.innerHTML = '';
+      items.forEach(item => {
+        const card = document.createElement('div');
+        card.className = "p-4 border rounded-lg bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3";
+        card.innerHTML = `
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold text-gray-900">${esc(item.title)}</span>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">${esc(item.category)}</span>
+            </div>
+            <div class="text-xs text-gray-600 mt-1">${esc(item.composer)} ／ ${esc(item.publisher)}（${esc(item.salesType)} ¥${Number(item.estimatedPrice).toLocaleString()}） ／ ${esc(item.duration)}</div>
+            <div class="text-[11px] text-gray-400 mt-0.5">投稿日時: ${esc(item.submittedAt)}</div>
+          </div>
+          ${st.isClosed ? `<span class="text-xs text-gray-400">締切後のため変更不可</span>` : `<button type="button" class="withdraw-btn bg-red-100 text-red-700 font-bold text-xs px-4 py-2 rounded-lg hover:bg-red-200 transition whitespace-nowrap">取り下げる</button>`}
+        `;
+        const wBtn = card.querySelector('.withdraw-btn');
+        if (wBtn) {
+          wBtn.addEventListener('click', async () => {
+            if (!confirm(`「${item.title}」を取り下げますか？\n（閲覧一覧から消え、投稿枠が空きます）`)) return;
+            wBtn.disabled = true; wBtn.textContent = '処理中...';
+            try {
+              const r = await apiPost({ action: 'withdraw', submitterName, pin, submissionId: item.submissionId });
+              if (!r.success) return alert(r.error);
+              alert('取り下げました。');
+              apiPost({ action: 'getConfig' }).then(res => { if (res.success) bootData = res.data; }).catch(() => {});
+              lookupMySubmissions();
+            } catch (e) { alert('通信エラー: ' + e.message); wBtn.disabled = false; wBtn.textContent = '取り下げる'; }
+          });
+        }
+        listEl.appendChild(card);
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 text-sm rounded">${esc(err.message)}</div>`;
+    }
+  }
+  document.getElementById('lookupBtn').addEventListener('click', lookupMySubmissions);
+
+  initPage();
+</script>
 </body>
-
 </html>

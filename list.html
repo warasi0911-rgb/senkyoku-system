@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>轟音楽団 選曲候補一覧</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .loading-spinner {
+      border: 3px solid #e5e7eb; border-top: 3px solid #059669;
+      border-radius: 50%; width: 22px; height: 22px;
+      animation: spin 1s linear infinite; display: inline-block; vertical-align: middle;
+    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-gray-100 p-4 md:p-6 text-gray-800">
+
+<div class="max-w-6xl mx-auto">
+  <div class="bg-white p-5 rounded-xl shadow-md mb-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-gray-900">🎵 選曲候補一覧</h1>
+      <p id="summaryText" class="text-sm text-gray-500 mt-1">読み込み中...</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a id="votingLinkBtn" href="#" target="_blank" rel="noopener" class="hidden bg-amber-500 text-white font-bold text-sm px-4 py-2 rounded-lg hover:bg-amber-600 transition">🗳️ 団員投票フォームへ</a>
+      <button type="button" id="reloadBtn" class="bg-gray-100 text-gray-700 font-bold text-sm px-3 py-2 rounded-lg hover:bg-gray-200 transition">🔄 更新</button>
+      <a href="./index.html" class="bg-blue-600 text-white font-bold text-sm px-4 py-2 rounded-lg hover:bg-blue-700 transition">📝 投稿・取り下げ画面へ</a>
+    </div>
+  </div>
+
+  <div id="noteBar" class="hidden bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 mb-4 text-xs text-blue-900 flex flex-wrap gap-x-6 gap-y-1"></div>
+
+  <div class="bg-white p-4 rounded-xl shadow-md mb-5 space-y-3">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <input type="text" id="searchInput" class="border rounded-lg p-2 text-sm" placeholder="🔍 曲名・作編曲者・出版社・投稿者で検索...">
+      <select id="salesFilter" class="border rounded-lg p-2 text-sm bg-white">
+        <option value="">購入/レンタル：すべて</option>
+        <option value="購入">購入</option>
+        <option value="レンタル">レンタル</option>
+        <option value="所蔵（既存）">所蔵（既存）</option>
+        <option value="不明・要確認">不明・要確認</option>
+      </select>
+      <select id="sortSelect" class="border rounded-lg p-2 text-sm bg-white">
+        <option value="default">並び順：ジャンル → 短い順</option>
+        <option value="dur_asc">並び順：演奏時間が短い順</option>
+        <option value="dur_desc">並び順：演奏時間が長い順</option>
+        <option value="price_asc">並び順：概算費用が安い順</option>
+        <option value="grade_asc">並び順：グレード順</option>
+        <option value="new_desc">並び順：新着順</option>
+      </select>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 pt-1">
+      <button type="button" data-quick="all" class="quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-gray-800 text-white">すべて</button>
+      <button type="button" data-quick="p1" class="quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-blue-100 text-blue-800 hover:bg-blue-200">第1部系のみ</button>
+      <button type="button" data-quick="p2" class="quick-btn text-xs font-bold px-3 py-1.5 rounded-full bg-pink-100 text-pink-800 hover:bg-pink-200">第2部系のみ</button>
+      <span class="text-gray-300 mx-1">|</span>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="吹奏楽曲" checked>吹奏楽曲</label>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="オケ編曲" checked>オケ編曲</label>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="ポップス" checked>ポップス</label>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="映画・ミュージカル音楽" checked>映画・ミュージカル音楽</label>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="テレビ音楽" checked>テレビ音楽</label>
+      <label class="inline-flex items-center gap-1 text-xs cursor-pointer"><input type="checkbox" class="genre-cb" value="アニメ・ゲーム" checked>アニメ・ゲーム</label>
+      <span class="text-gray-300 mx-1">|</span>
+      <label class="inline-flex items-center gap-1 text-xs font-bold text-indigo-800 cursor-pointer"><input type="checkbox" id="onlyCarryCb">持越し曲のみ</label>
+      <label class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 cursor-pointer"><input type="checkbox" id="hideRecentCb">直近6回演奏済みを隠す</label>
+    </div>
+  </div>
+
+  <div id="listContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="col-span-full bg-white p-10 rounded-xl shadow text-center text-gray-500">
+      <span class="loading-spinner mr-2"></span>データを読み込み中...
+    </div>
+  </div>
+</div>
+
+<script>
+  const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
+  const PART1 = ['吹奏楽曲', 'オケ編曲'];
+  const PART2 = ['ポップス', '映画・ミュージカル音楽', 'テレビ音楽', 'アニメ・ゲーム'];
+  const CAT_ORDER = { '吹奏楽曲':1,'オケ編曲':2,'ポップス':3,'映画・ミュージカル音楽':4,'テレビ音楽':5,'アニメ・ゲーム':6 };
+
+  let allItems = [];
+  let loadedSettings = {};
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+  const ytId = u => {
+    const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})/);
+    return m ? m[1] : '';
+  };
+
+  async function loadList() {
+    const box = document.getElementById('listContainer');
+    box.innerHTML = `<div class="col-span-full bg-white p-10 rounded-xl shadow text-center text-gray-500"><span class="loading-spinner mr-2"></span>読み込み中...</div>`;
+    try {
+      const res = await fetch(GAS_API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: 'getList' })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error);
+      allItems = json.data.items || [];
+      loadedSettings = json.data.settings || {};
+
+      const vBtn = document.getElementById('votingLinkBtn');
+      const vUrl = safeUrl(loadedSettings.votingFormUrl);
+      if (loadedSettings.showVotingLink && vUrl) {
+        vBtn.href = vUrl; vBtn.classList.remove('hidden');
+      } else {
+        vBtn.classList.add('hidden');
+      }
+
+      const noteBar = document.getElementById('noteBar');
+      const notes = [];
+      if (loadedSettings.closeAtLabel) notes.push(`<span><strong>締切：</strong>${esc(loadedSettings.closeAtLabel)}</span>`);
+      if (loadedSettings.budgetNote) notes.push(`<span><strong>予算：</strong>${esc(loadedSettings.budgetNote)}</span>`);
+      if (loadedSettings.formationNote) notes.push(`<span><strong>編成条件：</strong>${esc(loadedSettings.formationNote)}</span>`);
+      if (notes.length > 0) { noteBar.innerHTML = notes.join(''); noteBar.classList.remove('hidden'); }
+      else noteBar.classList.add('hidden');
+
+      render();
+    } catch (e) {
+      box.innerHTML = `<div class="col-span-full bg-red-50 border border-red-200 p-6 rounded-xl text-red-700 text-sm">読み込みエラー: ${esc(e.message)}</div>`;
+    }
+  }
+
+  function render() {
+    const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+    const sales = document.getElementById('salesFilter').value;
+    const onlyCarry = document.getElementById('onlyCarryCb').checked;
+    const hideRecent = document.getElementById('hideRecentCb').checked;
+    const sortKey = document.getElementById('sortSelect').value;
+    const checkedGenres = new Set(Array.from(document.querySelectorAll('.genre-cb:checked')).map(c => c.value));
+
+    const filtered = allItems.filter(it => {
+      if (!checkedGenres.has(it.category)) return false;
+      if (sales && it.salesType !== sales) return false;
+      if (onlyCarry && it.submitType !== '前回持越し') return false;
+      if (hideRecent && it.recentConcert) return false;
+      if (kw) {
+        const hay = [it.title, it.composer, it.publisher, it.submitterName, it.remarks].join(' ').toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (sortKey === 'dur_asc') return (a.duration || '99:99:99').localeCompare(b.duration || '99:99:99');
+      if (sortKey === 'dur_desc') return (b.duration || '00:00:00').localeCompare(a.duration || '00:00:00');
+      if (sortKey === 'price_asc') return (a.estimatedPrice || 0) - (b.estimatedPrice || 0);
+      if (sortKey === 'grade_asc') return (parseFloat(a.grade) || 99) - (parseFloat(b.grade) || 99);
+      if (sortKey === 'new_desc') return (b.submittedAt || '').localeCompare(a.submittedAt || '');
+      const oA = CAT_ORDER[a.category] || 99, oB = CAT_ORDER[b.category] || 99;
+      if (oA !== oB) return oA - oB;
+      return (a.duration || '99:99:99').localeCompare(b.duration || '99:99:99');
+    });
+
+    const p1All = allItems.filter(i => i.partGroup === '第1部系').length;
+    const p2All = allItems.filter(i => i.partGroup === '第2部系').length;
+    const carryAll = allItems.filter(i => i.submitType === '前回持越し').length;
+    document.getElementById('summaryText').textContent =
+      `${loadedSettings.roundName || ''} ／ 有効な候補 全${allItems.length}曲（第1部系 ${p1All}・第2部系 ${p2All}・うち持越し ${carryAll}） ／ 表示中 ${filtered.length}曲`;
+
+    const box = document.getElementById('listContainer');
+    if (filtered.length === 0) {
+      box.innerHTML = `<div class="col-span-full bg-white p-10 rounded-xl shadow text-center text-gray-500">条件に一致する楽曲がありません。</div>`;
+      return;
+    }
+
+    box.innerHTML = '';
+    filtered.forEach(it => {
+      const yUrl = safeUrl(it.youtubeUrl);
+      const pUrl = safeUrl(it.publisherUrl);
+      const vid = ytId(yUrl);
+      const catColor = it.partGroup === '第1部系' ? 'bg-blue-100 text-blue-800' : 'bg-pink-100 text-pink-800';
+      const salesColor = it.salesType === 'レンタル' ? 'bg-purple-100 text-purple-800' : (it.salesType === '所蔵（既存）' ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-700');
+
+      const card = document.createElement('div');
+      card.className = "bg-white rounded-xl shadow border overflow-hidden flex flex-col";
+      card.innerHTML = `
+        <div class="p-4 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5 mb-2">
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${catColor}">${esc(it.category)}</span>
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${salesColor}">${esc(it.salesType)}</span>
+            ${it.submitType === '前回持越し' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">🔁 前回持越し（${it.carryoverCount}回目${it.prevVotes ? '・' + esc(it.prevVotes) : ''}）</span>` : ''}
+            ${it.recentConcert ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">⚠️ 直近演奏: ${esc(it.recentConcert)}</span>` : ''}
+          </div>
+          <div class="flex gap-3">
+            ${vid ? `<a href="${esc(yUrl)}" target="_blank" rel="noopener" class="shrink-0 w-28 h-20 rounded-lg overflow-hidden bg-black relative group">
+              <img src="https://i.ytimg.com/vi/${esc(vid)}/mqdefault.jpg" alt="" class="w-full h-full object-cover group-hover:opacity-80 transition">
+              <span class="absolute inset-0 flex items-center justify-center text-white text-xl drop-shadow">▶</span>
+            </a>` : ''}
+            <div class="min-w-0 flex-1">
+              <h2 class="font-bold text-base text-gray-900 leading-snug">${esc(it.title)}</h2>
+              <p class="text-xs text-gray-600 mt-1">${esc(it.composer)}</p>
+              <p class="text-xs text-gray-500 mt-0.5">${esc(it.publisher)}</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 mt-3 p-2.5 bg-gray-50 rounded-lg text-center text-xs">
+            <div><div class="text-gray-400 text-[10px]">演奏時間</div><div class="font-bold">${esc(it.duration || '-')}</div></div>
+            <div><div class="text-gray-400 text-[10px]">グレード</div><div class="font-bold">${esc(it.grade || '-')}</div></div>
+            <div><div class="text-gray-400 text-[10px]">概算費用</div><div class="font-bold">${it.estimatedPrice ? '¥' + Number(it.estimatedPrice).toLocaleString() : '¥0 / 未定'}</div></div>
+          </div>
+
+          ${it.remarks ? `<div class="mt-2.5 text-xs bg-blue-50/70 border border-blue-100 rounded-lg p-2.5 text-gray-700"><span class="font-bold text-blue-900">備考：</span>${esc(it.remarks)}</div>` : ''}
+
+          <details class="mt-2.5 text-xs">
+            <summary class="cursor-pointer font-bold text-gray-500 hover:text-gray-800">楽器編成を見る</summary>
+            <pre class="mt-1.5 p-2 bg-gray-50 border rounded whitespace-pre-wrap font-mono text-[11px] max-h-48 overflow-y-auto">${esc(it.formation)}</pre>
+          </details>
+        </div>
+
+        <div class="px-4 py-2.5 bg-gray-50 border-t flex items-center justify-between gap-2 text-xs">
+          <span class="text-gray-500 truncate">${it.submitType === '前回持越し' ? `持越し（元:${esc(it.originRound)}）` : (it.submitterName ? `推薦: ${esc(it.submitterName)}` : '匿名推薦')}</span>
+          <div class="flex gap-2 shrink-0">
+            ${yUrl ? `<a href="${esc(yUrl)}" target="_blank" rel="noopener" class="bg-red-600 text-white font-bold px-2.5 py-1 rounded hover:bg-red-700">▶ 音源</a>` : ''}
+            ${pUrl ? `<a href="${esc(pUrl)}" target="_blank" rel="noopener" class="bg-gray-700 text-white font-bold px-2.5 py-1 rounded hover:bg-gray-800">出版社</a>` : ''}
+          </div>
+        </div>
+      `;
+      box.appendChild(card);
+    });
+  }
+
+  document.querySelectorAll('.quick-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.quick;
+      document.querySelectorAll('.genre-cb').forEach(cb => {
+        cb.checked = mode === 'all' || (mode === 'p1' && PART1.includes(cb.value)) || (mode === 'p2' && PART2.includes(cb.value));
+      });
+      render();
+    });
+  });
+
+  ['searchInput', 'salesFilter', 'sortSelect', 'onlyCarryCb', 'hideRecentCb'].forEach(id => {
+    document.getElementById(id).addEventListener('input', render);
+    document.getElementById(id).addEventListener('change', render);
+  });
+  document.querySelectorAll('.genre-cb').forEach(cb => cb.addEventListener('change', render));
+  document.getElementById('reloadBtn').addEventListener('click', loadList);
+
+  loadList();
+</script>
+</body>
+</html>

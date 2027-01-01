@@ -43,7 +43,7 @@
       ※URL自動取得の対応サイト：ブレーン / フォスターミュージック / ロケットミュージック / ウィンズスコア / ヤマハ / CAFUA
     </p>
     <p class="text-xs text-gray-500">
-      ※入力途中の内容はブラウザに下書き自動保存されます（PINは保存されません）。
+      ※入力途中の内容はブラウザに下書き自動保存されます。
     </p>
   </div>
 
@@ -58,7 +58,7 @@
   <form id="submissionForm" class="hidden">
     <div class="mb-5 p-4 bg-blue-50/50 border border-blue-200 rounded-lg">
       <!-- 団員名簿連携あり：パート→名前プルダウン -->
-      <div id="submitterDropdownWrap" class="grid grid-cols-1 md:grid-cols-3 gap-4 hidden">
+      <div id="submitterDropdownWrap" class="grid grid-cols-1 md:grid-cols-2 gap-4 hidden">
         <div>
           <label class="block text-sm font-bold mb-1">パート <span class="text-red-500">*</span></label>
           <select id="submitterPart" class="w-full border rounded p-2 bg-white">
@@ -70,26 +70,16 @@
           <select id="submitterNameSelect" class="w-full border rounded p-2 bg-white" disabled>
             <option value="">先にパートを選択してください</option>
           </select>
-          <p class="text-xs text-gray-500 mt-1">※閲覧一覧に記名で表示されます</p>
-        </div>
-        <div>
-          <label class="block text-sm font-bold mb-1">確認・取り下げ用PIN（4文字以上） <span class="text-red-500">*</span></label>
-          <input type="password" id="submitterPin" required minlength="4" class="w-full border rounded p-2 bg-white" placeholder="例: 1234">
-          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認用</p>
+          <p class="text-xs text-gray-500 mt-1">※ご自身の名前を選択してください（閲覧一覧に記名で表示されます）</p>
         </div>
       </div>
 
       <!-- フォールバック：名簿未設定・取得不可時は手入力 -->
-      <div id="submitterTextWrap" class="grid grid-cols-1 md:grid-cols-2 gap-4 hidden">
+      <div id="submitterTextWrap" class="hidden">
         <div>
           <label class="block text-sm font-bold mb-1">投稿者名 <span class="text-red-500">*</span></label>
           <input type="text" id="submitterNameText" class="w-full border rounded p-2 bg-white" placeholder="例: 吹奏 太郎">
-          <p class="text-xs text-gray-500 mt-1">※閲覧一覧に記名で表示されます</p>
-        </div>
-        <div>
-          <label class="block text-sm font-bold mb-1">確認・取り下げ用PIN（4文字以上） <span class="text-red-500">*</span></label>
-          <input type="password" id="submitterPinFallback" minlength="4" class="w-full border rounded p-2 bg-white" placeholder="例: 1234">
-          <p class="text-xs text-gray-500 mt-1">※追加投稿・取り下げ時の本人確認用（忘れた場合は選曲係へ）</p>
+          <p class="text-xs text-gray-500 mt-1">※ご自身の名前を入力してください（閲覧一覧に記名で表示されます）</p>
         </div>
       </div>
     </div>
@@ -113,8 +103,8 @@
 
   <div id="manageSection" class="hidden">
     <div class="p-4 bg-gray-50 border rounded-lg mb-5">
-      <p class="text-sm text-gray-700 mb-3">投稿時に入力した「投稿者名」と「PIN」で、今回の有効な投稿を確認・取り下げできます。取り下げた曲は一覧から即非表示になり、投稿枠が空きます。</p>
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+      <p class="text-sm text-gray-700 mb-3">ご自身の「パート・投稿者名」を選択して、今回の有効な投稿を確認・取り下げできます。取り下げた曲は一覧から即非表示になり、投稿枠が空きます。<br><span class="text-xs text-amber-700 font-bold">※誤って他の団員の方の投稿を取り下げないよう、お名前をよくご確認のうえ操作してください。</span></p>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
         <div id="managePartWrap" class="hidden">
           <label class="block text-xs font-bold mb-1">パート</label>
           <select id="managePart" class="w-full border rounded p-2 text-sm bg-white">
@@ -130,10 +120,6 @@
         <div id="manageNameTextWrap" class="md:col-span-2 hidden">
           <label class="block text-xs font-bold mb-1">投稿者名</label>
           <input type="text" id="manageNameText" class="w-full border rounded p-2 text-sm bg-white" placeholder="例: 吹奏 太郎">
-        </div>
-        <div>
-          <label class="block text-xs font-bold mb-1">PIN／合言葉</label>
-          <input type="password" id="managePin" class="w-full border rounded p-2 text-sm bg-white" placeholder="4文字以上">
         </div>
         <button type="button" id="lookupBtn" class="bg-gray-800 text-white font-bold px-4 py-2 rounded-lg text-sm hover:bg-gray-900 transition">
           確認する
@@ -244,9 +230,7 @@
     const txWrap = document.getElementById('submitterTextWrap');
     const partSel = document.getElementById('submitterPart');
     const nameSel = document.getElementById('submitterNameSelect');
-    const pinMain = document.getElementById('submitterPin');
     const nameTxt = document.getElementById('submitterNameText');
-    const pinFb = document.getElementById('submitterPinFallback');
 
     const mPartWrap = document.getElementById('managePartWrap');
     const mNameSelWrap = document.getElementById('manageNameSelectWrap');
@@ -259,9 +243,7 @@
       txWrap.classList.add('hidden');
       partSel.disabled = false; partSel.required = true;
       nameSel.required = true;
-      pinMain.disabled = false; pinMain.required = true;
       nameTxt.disabled = true; nameTxt.required = false;
-      pinFb.disabled = true; pinFb.required = false;
 
       populatePartSelect(partSel, members);
       populatePartSelect(mPartSel, members);
@@ -286,9 +268,7 @@
       txWrap.classList.remove('hidden');
       partSel.disabled = true; partSel.required = false;
       nameSel.disabled = true; nameSel.required = false;
-      pinMain.disabled = true; pinMain.required = false;
       nameTxt.disabled = false; nameTxt.required = true;
-      pinFb.disabled = false; pinFb.required = true;
 
       mPartWrap.classList.add('hidden');
       mNameSelWrap.classList.add('hidden');
@@ -305,14 +285,12 @@
     if (useMemberDropdown) {
       return {
         part: document.getElementById('submitterPart').value.trim(),
-        name: document.getElementById('submitterNameSelect').value.trim(),
-        pin: document.getElementById('submitterPin').value.trim()
+        name: document.getElementById('submitterNameSelect').value.trim()
       };
     }
     return {
       part: '',
-      name: document.getElementById('submitterNameText').value.trim(),
-      pin: document.getElementById('submitterPinFallback').value.trim()
+      name: document.getElementById('submitterNameText').value.trim()
     };
   }
 
@@ -320,8 +298,7 @@
     const name = useMemberDropdown
       ? document.getElementById('manageNameSelect').value.trim()
       : document.getElementById('manageNameText').value.trim();
-    const pin = document.getElementById('managePin').value.trim();
-    return { name, pin };
+    return { name };
   }
 
   function syncManageSubmitter(part, name) {
@@ -875,7 +852,7 @@
     submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
 
     try {
-      const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName: sub.name, pin: sub.pin, songs });
+      const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName: sub.name, songs });
       if (!json.success) { alert('送信できませんでした：\n' + json.error); return; }
 
       pendingRequestId = "";
@@ -899,11 +876,11 @@
     const m = getManageValues();
     const listEl = document.getElementById('mySubmissionsList');
     const quotaEl = document.getElementById('myQuotaInfo');
-    if (!m.name || !m.pin) return alert('パート・投稿者名とPINを入力してください。');
+    if (!m.name) return alert('パート・投稿者名を選択（入力）してください。');
 
     listEl.innerHTML = `<div class="text-sm text-gray-500 py-4"><span class="loading-spinner mr-2"></span>確認中...</div>`;
     try {
-      const json = await apiPost({ action: 'getMySubmissions', submitterName: m.name, pin: m.pin });
+      const json = await apiPost({ action: 'getMySubmissions', submitterName: m.name });
       if (!json.success) { listEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 text-sm rounded">${esc(json.error)}</div>`; quotaEl.classList.add('hidden'); return; }
       const items = json.items || [];
       const st = json.settings;
@@ -935,10 +912,10 @@
         const wBtn = card.querySelector('.withdraw-btn');
         if (wBtn) {
           wBtn.addEventListener('click', async () => {
-            if (!confirm(`「${item.title}」を取り下げますか？\n（閲覧一覧から消え、投稿枠が空きます）`)) return;
+            if (!confirm(`【${m.name}】さんの投稿「${item.title}」を取り下げますか？\n（閲覧一覧から消え、投稿枠が空きます）`)) return;
             wBtn.disabled = true; wBtn.textContent = '処理中...';
             try {
-              const r = await apiPost({ action: 'withdraw', submitterName: m.name, pin: m.pin, submissionId: item.submissionId });
+              const r = await apiPost({ action: 'withdraw', submitterName: m.name, submissionId: item.submissionId });
               if (!r.success) return alert(r.error);
               alert('取り下げました。');
               apiPost({ action: 'getConfig' }).then(res => { if (res.success) bootData = res.data; }).catch(() => {});
@@ -953,10 +930,8 @@
     }
   }
   document.getElementById('lookupBtn').addEventListener('click', lookupMySubmissions);
-  ['managePin', 'manageNameText'].forEach(id => {
-    document.getElementById(id).addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); lookupMySubmissions(); }
-    });
+  document.getElementById('manageNameText').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); lookupMySubmissions(); }
   });
 
   initPage();

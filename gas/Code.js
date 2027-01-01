@@ -155,11 +155,6 @@ function setupSheets() {
     ho.getRange('I2:I').setNumberFormat('[h]:mm:ss');
   }
 
-  const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('PIN_SALT')) {
-    props.setProperty('PIN_SALT', Utilities.getUuid());
-  }
-
   ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」はそのまま保護されています。`, ui.ButtonSet.OK);
 }
 
@@ -804,11 +799,9 @@ function handleSubmit_(body) {
     const requestId = String(body.clientRequestId || '').trim();
     const submitterName = String(body.submitterName || '').trim();
     const normName = normalizeText_(submitterName);
-    const pin = String(body.pin || '').trim();
     const items = Array.isArray(body.songs) ? body.songs : [];
 
     if (!submitterName || !normName) return { success: false, error: '投稿者名を入力してください。' };
-    if (pin.length < 4) return { success: false, error: '本人確認用のPIN／合言葉は4文字以上で入力してください。' };
     if (items.length === 0) return { success: false, error: '少なくとも1曲は入力してください。' };
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -818,7 +811,6 @@ function handleSubmit_(body) {
       return { success: false, error: 'シートが初期化されていません。選曲係に連絡してください。' };
     }
 
-    const pinHash = hashPin_(normName, pin);
     const subRows = subSheet.getLastRow() > 1 ? subSheet.getDataRange().getDisplayValues().slice(1) : [];
 
     if (requestId) {
@@ -835,12 +827,6 @@ function handleSubmit_(body) {
       if (String(r[3] || '') !== '有効') continue;
       if (String(r[9] || '') !== normName) continue;
 
-      if (String(r[10] || '') !== pinHash) {
-        return {
-          success: false,
-          error: 'このお名前で既に投稿されていますが、PIN／合言葉が一致しません。\n同じPINを入力するか、別名（例：パート名付き）でご投稿ください。'
-        };
-      }
       existingTotal++;
       if (r[16] === '第1部系') existingPart1++;
       else existingPart2++;
@@ -973,7 +959,7 @@ function handleSubmit_(body) {
       newSubRows.push([
         submissionId, settings.roundId, nowStr, '有効', submitType,
         settings.roundId, 0, '', submitterName,
-        normName, pinHash, requestId,
+        normName, '', requestId,
         songId, item.title, item.composer, item.category, item.partGroup,
         item.publisher, item.salesType, item.estimatedPrice, item.grade, item.duration,
         item.formation, item.youtubeUrl, item.publisherUrl, item.remarks,
@@ -1014,13 +1000,10 @@ function handleSubmit_(body) {
 function handleGetMySubmissions_(body) {
   const settings = getPublicSettings_();
   const normName = normalizeText_(body.submitterName || '');
-  const pin = String(body.pin || '').trim();
-  if (!normName || !pin) return { success: false, error: '投稿者名とPINを入力してください。' };
+  if (!normName) return { success: false, error: '投稿者名を選択（入力）してください。' };
 
-  const pinHash = hashPin_(normName, pin);
   const subSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
   const items = [];
-  let mismatchFound = false;
 
   if (subSheet && subSheet.getLastRow() > 1) {
     const rows = subSheet.getDataRange().getDisplayValues().slice(1);
@@ -1028,7 +1011,6 @@ function handleGetMySubmissions_(body) {
       if (String(r[1] || '') !== settings.roundId) return;
       if (String(r[3] || '') !== '有効') return;
       if (String(r[9] || '') !== normName) return;
-      if (String(r[10] || '') !== pinHash) { mismatchFound = true; return; }
       items.push({
         submissionId: String(r[0] || ''),
         submittedAt: String(r[2] || ''),
@@ -1045,9 +1027,6 @@ function handleGetMySubmissions_(body) {
     });
   }
 
-  if (items.length === 0 && mismatchFound) {
-    return { success: false, error: 'PIN／合言葉が一致しません。' };
-  }
   return { success: true, settings, items };
 }
 
@@ -1060,11 +1039,9 @@ function handleWithdraw_(body) {
       return { success: false, error: '募集期間終了後は取り下げできません。選曲係へご連絡ください。' };
     }
     const normName = normalizeText_(body.submitterName || '');
-    const pin = String(body.pin || '').trim();
     const targetId = String(body.submissionId || '').trim();
-    if (!normName || !pin || !targetId) return { success: false, error: '必要な情報が不足しています。' };
+    if (!normName || !targetId) return { success: false, error: '必要な情報が不足しています。' };
 
-    const pinHash = hashPin_(normName, pin);
     const subSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
     if (!subSheet || subSheet.getLastRow() <= 1) return { success: false, error: '対象の投稿が見つかりません。' };
 
@@ -1072,8 +1049,8 @@ function handleWithdraw_(body) {
     for (let i = 1; i < rows.length; i++) {
       if (String(rows[i][0] || '') !== targetId) continue;
       if (String(rows[i][1] || '') !== settings.roundId) return { success: false, error: '今回の募集の投稿ではないため取り下げできません。' };
-      if (String(rows[i][9] || '') !== normName || String(rows[i][10] || '') !== pinHash) {
-        return { success: false, error: '本人確認に失敗しました。' };
+      if (String(rows[i][9] || '') !== normName) {
+        return { success: false, error: '投稿者名が一致しないため取り下げできません。' };
       }
       if (String(rows[i][3] || '') !== '有効') return { success: false, error: 'すでに取り下げ済みです。' };
       subSheet.getRange(i + 1, 4).setValue('取り下げ');
@@ -2230,14 +2207,6 @@ function createYouTubePlaylist_(targetGroup) {
 // ==========================================
 function normalizeText_(str) {
   return String(str || '').normalize('NFKC').replace(/[\s\u3000]+/g, '').toLowerCase();
-}
-
-function hashPin_(normName, pin) {
-  const props = PropertiesService.getScriptProperties();
-  let salt = props.getProperty('PIN_SALT');
-  if (!salt) { salt = Utilities.getUuid(); props.setProperty('PIN_SALT', salt); }
-  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, `${salt}:${normName}:${pin}`, Utilities.Charset.UTF_8);
-  return bytes.map(b => ('0' + (b & 0xFF).toString(16)).slice(-2)).join('');
 }
 
 function getNextSongNumber_(songRows) {

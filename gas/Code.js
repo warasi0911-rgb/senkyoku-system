@@ -1,0 +1,2549 @@
+// ==========================================
+// 轟音楽団 選曲投稿システム 完全版バックエンド (Sheets + GAS)
+// ==========================================
+
+const SHEETS = {
+  SETTINGS: 'Settings',
+  SUBMISSIONS: 'Submissions',
+  SONGS: 'Songs',
+  HISTORY: 'History',
+  HANDOFF: 'Handoff',
+  LEGACY: '第34回候補曲'
+};
+
+const PART1_CATEGORIES = ['吹奏楽曲', 'オケ編曲'];
+const PART2_CATEGORIES = ['ポップス', '映画・ミュージカル音楽', 'テレビ音楽', 'アニメ・ゲーム'];
+const CATEGORY_ORDER = {
+  '吹奏楽曲': 1, 'オケ編曲': 2, 'ポップス': 3,
+  '映画・ミュージカル音楽': 4, 'テレビ音楽': 5, 'アニメ・ゲーム': 6
+};
+
+// Submissions 列定義 (全35列: A〜AAがシステム管理 / AB〜AIが運営・投票・引継ぎ用)
+const SUBMISSION_HEADERS = [
+  '投稿ID', '募集回次ID', '投稿日時', 'ステータス', '提出種別',       // A(1)〜E(5)
+  '元募集回次', '持越回数', '前回投票数', '投稿者名',                  // F(6)〜I(9)
+  '正規化名', 'PINハッシュ', 'リクエストID',                           // J(10)〜L(12) ※非表示
+  '楽曲ID', '曲名', '作編曲者', 'ジャンル', '部区分',                  // M(13)〜Q(17)
+  '出版社', '購入/レンタル', '概算費用', 'グレード', '演奏時間',       // R(18)〜V(22)
+  '楽器編成', 'YouTube URL', '出版社URL', '備考', '過去6回該当',       // W(23)〜AA(27)
+  '投票希望数', '投票率', '次回持越', 'レビューメモ',                  // AB(28)〜AE(31)
+  '採否・配置', '確定区分', '確定費用', '楽譜係メモ'                   // AF(32)〜AI(35)
+];
+
+const SONG_HEADERS = [
+  '楽曲ID', '曲名', '正規化曲名', '作編曲者', 'ジャンル',
+  '出版社', '購入/レンタル', '概算費用', 'グレード', '演奏時間',
+  '楽器編成', 'YouTube URL', '出版社URL', '最終登録回次', '更新日時'
+];
+
+const HISTORY_HEADERS = [
+  '演奏会No', '演奏会名', '開催年月', '区分', '楽曲ID', '曲名', '作編曲者'
+];
+
+const DEFAULT_CONCERT_HISTORY_URL = 'https://todorokiwind.yokohama/%E6%BC%94%E5%A5%8F%E4%BC%9A/';
+const DEFAULT_MANUAL_DOC_URL = 'https://docs.google.com/document/d/1I6TBcn84OOdKoFoVI4ynKzisO0bXzeXJOIE3Dn-kBOw/edit';
+
+// ==========================================
+// スプレッドシート専用メニュー
+// ==========================================
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('⚙️ システム管理')
+    .addItem('🛠️ 初期セットアップ（新シート作成）', 'setupSheets')
+    .addItem(`📥 旧シート(${SHEETS.LEGACY})から楽曲マスターへ取り込み`, 'importLegacyToSongs')
+    .addItem('🌐 公式サイトからHistoryを取り込む', 'importHistoryFromWebsite')
+    .addSeparator()
+    .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
+    .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
+    .addItem('🔁 チェックした曲を今回の募集へ持ち越す', 'carryOverCheckedSongs')
+    .addItem(`🔁 ${SHEETS.LEGACY}でチェックした曲を今回の募集へ持ち越す`, 'carryOverFromLegacySheet')
+    .addSeparator()
+    .addItem('🔄 閲覧ページのキャッシュを更新', 'clearAllCachesWithAlert')
+    .addItem('⚠️ 過去6回該当フラグを再計算', 'recalcRecentHistoryFlags')
+    .addSeparator()
+    .addItem('🎬 YouTube再生リスト作成（すべて）', 'createPlaylistAll')
+    .addItem('🎬 YouTube再生リスト作成（第1部系）', 'createPlaylistPart1')
+    .addItem('🎬 YouTube再生リスト作成（第2部系）', 'createPlaylistPart2')
+    .addSeparator()
+    .addItem('📖 運用フロー・進捗ガイドを表示', 'showOperationGuide')
+    .addToUi();
+}
+
+// ==========================================
+// 初期セットアップ（既存データは保護）
+// ==========================================
+function setupSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+
+  let st = ss.getSheetByName(SHEETS.SETTINGS);
+  if (!st) {
+    st = ss.insertSheet(SHEETS.SETTINGS);
+    const defaultSettings = [
+      ['設定キー', '設定値', '説明（編集するのはB列です）'],
+      ['round_id', '2027_1', '現在の募集回次ID（次回募集時に変更 ※この行は移動不可）'],
+      ['round_name', '第〇回定期演奏会', '画面・投票フォームに表示する演奏会名'],
+      ['open_at', '', '募集開始日時（例: 2027-01-10 00:00 ／ 空欄＝即時開始）'],
+      ['close_at', '', '募集締切日時（例: 2027-01-31 23:59 ／ 空欄＝無期限）'],
+      ['manual_closed', 'FALSE', '緊急停止（TRUEで強制締切）'],
+      ['max_total', '3', '1人あたりの合計上限曲数（0または空欄＝無制限）'],
+      ['max_part1', '0', '第1部系（吹奏楽曲・オケ編曲）の1人上限（0または空欄＝無制限）'],
+      ['max_part2', '0', '第2部系（ポップス・映画等）の1人上限（0または空欄＝無制限）'],
+      ['carryover_max_times', '0', '持越し上限回数（0または空欄＝無制限 ／ 例: 1＝1回まで）'],
+      ['budget_note', '', '募集画面に表示する予算枠の案内（例: 楽譜予算上限 〇万円）'],
+      ['formation_note', '', '募集画面に表示する編成条件の案内（例: Ob不在・Hr3名等）'],
+      ['exclude_recent_n', '6', '第1部で原則対象外とする直近演奏回数（デフォルト6回）'],
+      ['show_submitter', 'TRUE', '閲覧ページに投稿者名を表示するか（TRUE=記名 / FALSE=匿名）'],
+      ['public_site_url', 'https://senkyoku-system.web.app', '公開サイトのURL（投票フォームの案内文に使用）'],
+      ['voting_form_url', '', '自動作成された団員投票フォームURL（自動記入）'],
+      ['voting_response_sheet', '', '投票回答タブ名（自動記入）'],
+      ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに投票フォームへのボタンを表示']
+    ];
+    st.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
+    st.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#d9ead3');
+    st.setColumnWidth(1, 175);
+    st.setColumnWidth(2, 300);
+    st.setColumnWidth(3, 440);
+    st.getRange('B2').setNumberFormat('@');
+    st.getRange('B4:B5').setNumberFormat('@');
+  }
+
+  let sub = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  if (!sub) {
+    sub = ss.insertSheet(SHEETS.SUBMISSIONS);
+    sub.getRange(1, 1, 1, SUBMISSION_HEADERS.length).setValues([SUBMISSION_HEADERS]);
+    sub.getRange(1, 1, 1, 27).setFontWeight('bold').setBackground('#cfe2f3');
+    sub.getRange(1, 28, 1, 8).setFontWeight('bold').setBackground('#fff2cc');
+    sub.setFrozenRows(1);
+    sub.hideColumns(10, 3);
+    sub.getRange('B:B').setNumberFormat('@');
+    sub.getRange('T2:T').setNumberFormat('#,##0');
+    sub.getRange('V2:V').setNumberFormat('[h]:mm:ss');
+    sub.getRange('AC2:AC').setNumberFormat('0.0%');
+    sub.getRange('AH2:AH').setNumberFormat('#,##0');
+  }
+
+  let sg = ss.getSheetByName(SHEETS.SONGS);
+  if (!sg) {
+    sg = ss.insertSheet(SHEETS.SONGS);
+    sg.getRange(1, 1, 1, SONG_HEADERS.length).setValues([SONG_HEADERS]);
+    sg.getRange(1, 1, 1, SONG_HEADERS.length).setFontWeight('bold').setBackground('#d9d2e9');
+    sg.setFrozenRows(1);
+    sg.hideColumns(3);
+    sg.getRange('H2:H').setNumberFormat('#,##0');
+    sg.getRange('J2:J').setNumberFormat('[h]:mm:ss');
+  }
+
+  let hi = ss.getSheetByName(SHEETS.HISTORY);
+  if (!hi) {
+    hi = ss.insertSheet(SHEETS.HISTORY);
+    hi.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
+    hi.getRange(1, 1, 1, HISTORY_HEADERS.length).setFontWeight('bold').setBackground('#fce5cd');
+    hi.setFrozenRows(1);
+  }
+
+  let ho = ss.getSheetByName(SHEETS.HANDOFF);
+  if (!ho) {
+    ho = ss.insertSheet(SHEETS.HANDOFF);
+    const hoHeaders = ['配置', '正式曲名', '作編曲者', '出版社', '希望区分', '確定区分', '概算費用', '確定費用', '演奏時間', '出版社URL', '楽譜係メモ'];
+    ho.getRange(1, 1, 1, hoHeaders.length).setValues([hoHeaders]);
+    ho.getRange(1, 1, 1, hoHeaders.length).setFontWeight('bold').setBackground('#d9ead3');
+    ho.setFrozenRows(1);
+    ho.getRange('A2').setFormula(
+      '=IFERROR(FILTER({Submissions!AF2:AF,Submissions!N2:N,Submissions!O2:O,Submissions!R2:R,Submissions!S2:S,Submissions!AG2:AG,Submissions!T2:T,Submissions!AH2:AH,Submissions!V2:V,Submissions!Y2:Y,Submissions!AI2:AI},(Submissions!B2:B=Settings!$B$2)*(Submissions!D2:D="有効")*(Submissions!AF2:AF<>"")*(Submissions!AF2:AF<>"不採用")*(Submissions!AF2:AF<>"次点持越")),"決定曲はまだありません（Submissionsの「採否・配置」に 第1部 / 第2部 / アンコール 等を入力すると自動抽出されます）")'
+    );
+    ho.getRange('G2:H').setNumberFormat('#,##0');
+    ho.getRange('I2:I').setNumberFormat('[h]:mm:ss');
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PIN_SALT')) {
+    props.setProperty('PIN_SALT', Utilities.getUuid());
+  }
+
+  ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」はそのまま保護されています。`, ui.ButtonSet.OK);
+}
+
+// ==========================================
+// 旧シート（第34回候補曲）から Songs マスターへ取り込み
+// ==========================================
+function importLegacyToSongs() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const legacy = ss.getSheetByName(SHEETS.LEGACY);
+  const songsSheet = ss.getSheetByName(SHEETS.SONGS);
+  if (!legacy || !songsSheet) {
+    ui.alert('エラー', `「${SHEETS.LEGACY}」または「Songs」シートが見つかりません。先に初期セットアップを実行してください。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const values = legacy.getDataRange().getDisplayValues();
+  if (values.length <= 1) {
+    ui.alert('お知らせ', '取り込めるデータがありませんでした。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const h = values[0];
+  const idx = name => h.indexOf(name);
+  const existingRows = songsSheet.getLastRow() > 1 ? songsSheet.getDataRange().getDisplayValues() : [SONG_HEADERS];
+  const existingNorms = new Set(existingRows.slice(1).map(r => r[2]));
+  let nextNum = getNextSongNumber_(existingRows);
+
+  const toAdd = [];
+  const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+
+  for (let i = 1; i < values.length; i++) {
+    const r = values[i];
+    const title = String(idx('曲名') >= 0 ? r[idx('曲名')] : '').trim();
+    if (!title) continue;
+    const norm = normalizeText_(title);
+    if (existingNorms.has(norm)) continue;
+    existingNorms.add(norm);
+
+    const rawCat = idx('ジャンル') >= 0 ? String(r[idx('ジャンル')] || '').trim() : '';
+    const cat = rawCat === '映画音楽' ? '映画・ミュージカル音楽' : rawCat;
+    const songId = 'S' + String(nextNum++).padStart(4, '0');
+    const dur = formatDuration_(idx('演奏時間') >= 0 ? r[idx('演奏時間')] : '');
+
+    toAdd.push([
+      songId, title, norm,
+      idx('作曲者/編曲者') >= 0 ? r[idx('作曲者/編曲者')] : '',
+      cat, '', '', '',
+      idx('グレード') >= 0 ? r[idx('グレード')] : '',
+      dur,
+      idx('楽器編成') >= 0 ? r[idx('楽器編成')] : '',
+      idx('YouTube URL') >= 0 ? r[idx('YouTube URL')] : '',
+      idx('楽譜サイトURL') >= 0 ? r[idx('楽譜サイトURL')] : '',
+      '過去データ', nowStr
+    ]);
+  }
+
+  if (toAdd.length > 0) {
+    const startRow = songsSheet.getLastRow() + 1;
+    songsSheet.getRange(startRow, 1, toAdd.length, SONG_HEADERS.length).setValues(toAdd);
+    songsSheet.getRange(startRow, 10, toAdd.length, 1).setNumberFormat('[h]:mm:ss');
+  }
+
+  clearAllCaches_();
+  ui.alert('取り込み完了', `${toAdd.length} 曲を Songs（楽曲マスター）に追加しました。\n（重複曲は自動でスキップしました）`, ui.ButtonSet.OK);
+}
+
+// ==========================================
+// Web API エントリーポイント
+// ==========================================
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'health';
+    if (action === 'config') return jsonResponse_({ success: true, data: getClientBootData_() });
+    if (action === 'list') return jsonResponse_({ success: true, data: getPublicListData_() });
+    if (action === 'songs') return jsonResponse_({ success: true, data: getSongsMasterData_() });
+    return jsonResponse_({ success: true, status: 'ok', message: '轟音楽団 選曲投稿システム API 稼働中' });
+  } catch (err) {
+    return jsonResponse_({ success: false, error: err.message || String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse_({ success: false, error: 'POSTデータがありません' });
+    }
+    const body = JSON.parse(e.postData.contents);
+    const action = body.action || (body.url ? 'scrape' : '');
+
+    if (action === 'scrape') {
+      if (!body.url) return jsonResponse_({ success: false, error: 'URLが空です' });
+      return jsonResponse_(handleScrape_(body.url));
+    }
+    if (action === 'getConfig') return jsonResponse_({ success: true, data: getClientBootData_() });
+    if (action === 'getList') return jsonResponse_({ success: true, data: getPublicListData_() });
+    if (action === 'getSongsMaster') return jsonResponse_({ success: true, data: getSongsMasterData_() });
+    if (action === 'submit') return jsonResponse_(handleSubmit_(body));
+    if (action === 'getMySubmissions') return jsonResponse_(handleGetMySubmissions_(body));
+    if (action === 'withdraw') return jsonResponse_(handleWithdraw_(body));
+
+    return jsonResponse_({ success: false, error: '不明なアクションです: ' + action });
+  } catch (err) {
+    return jsonResponse_({ success: false, error: err.message || String(err) });
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ==========================================
+// Settings / History 読み込み・更新
+// ==========================================
+function getSettingsRaw_() {
+  const st = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SETTINGS);
+  const map = {};
+  if (!st) return map;
+  const rows = st.getDataRange().getDisplayValues();
+  for (let i = 1; i < rows.length; i++) {
+    const k = String(rows[i][0] || '').trim();
+    if (k) map[k] = String(rows[i][1] || '').trim();
+  }
+  return map;
+}
+
+function setSettingValue_(key, value) {
+  const st = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SETTINGS);
+  if (!st) return;
+  const rows = st.getDataRange().getDisplayValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === key) {
+      st.getRange(i + 1, 2).setValue(value);
+      return;
+    }
+  }
+  st.appendRow([key, value, '']);
+}
+
+function parseJstDate_(str) {
+  if (!str) return null;
+  let s = String(str).trim().replace(/\//g, '-').replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) s += 'T23:59:59+09:00';
+  else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) s += ':00+09:00';
+  else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(s)) s += '+09:00';
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function getPublicSettings_() {
+  const s = getSettingsRaw_();
+  const openAt = parseJstDate_(s.open_at);
+  const closeAt = parseJstDate_(s.close_at);
+  const now = new Date();
+  const manualClosed = String(s.manual_closed || '').toUpperCase() === 'TRUE';
+  const notOpened = openAt ? now < openAt : false;
+  const pastDeadline = closeAt ? now > closeAt : false;
+
+  return {
+    roundId: s.round_id || 'default',
+    roundName: s.round_name || '選曲公募',
+    openAt: openAt ? openAt.toISOString() : '',
+    closeAt: closeAt ? closeAt.toISOString() : '',
+    openAtLabel: s.open_at || '',
+    closeAtLabel: s.close_at || '',
+    manualClosed,
+    isClosed: manualClosed || notOpened || pastDeadline,
+    closedReason: manualClosed ? 'manual' : (notOpened ? 'before_open' : (pastDeadline ? 'deadline' : '')),
+    maxTotal: parseInt(s.max_total, 10) || 0,
+    maxPart1: parseInt(s.max_part1, 10) || 0,
+    maxPart2: parseInt(s.max_part2, 10) || 0,
+    carryoverMaxTimes: parseInt(s.carryover_max_times, 10) || 0,
+    budgetNote: s.budget_note || '',
+    formationNote: s.formation_note || '',
+    excludeRecentN: parseInt(s.exclude_recent_n, 10) || 6,
+    showSubmitter: String(s.show_submitter || 'TRUE').toUpperCase() !== 'FALSE',
+    publicSiteUrl: s.public_site_url || '',
+    votingFormUrl: s.voting_form_url || '',
+    votingResponseSheet: s.voting_response_sheet || '',
+    showVotingLink: String(s.show_voting_link || '').toUpperCase() === 'TRUE'
+  };
+}
+
+function extractTitleVariants_(title) {
+  const raw = String(title || '').trim();
+  if (!raw) return [];
+  const set = new Set();
+  const add = v => {
+    const n = normalizeText_(v);
+    if (n && n.length >= 2) set.add(n);
+  };
+  add(raw);
+  const parts = raw.split(/[／/]/);
+  if (parts.length > 1) {
+    parts.forEach(p => add(p));
+  }
+  return Array.from(set);
+}
+
+function getRecentHistoryMap_(excludeN) {
+  const hi = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.HISTORY);
+  const bySongId = {};
+  const byNormTitle = {};
+  const bySongIdNo = {};
+  const byNormTitleNo = {};
+  if (!hi || hi.getLastRow() <= 1) return { bySongId, byNormTitle };
+
+  const rows = hi.getDataRange().getDisplayValues().slice(1);
+  const concertNums = [...new Set(rows.map(r => Number(r[0])).filter(n => !isNaN(n) && n > 0))]
+    .sort((a, b) => b - a)
+    .slice(0, excludeN);
+  const targetSet = new Set(concertNums);
+
+  rows.forEach(r => {
+    const no = Number(r[0]);
+    if (!targetSet.has(no)) return;
+    const label = r[1] ? String(r[1]) : `第${no}回`;
+    const songId = String(r[4] || '').trim();
+    if (songId && (!bySongIdNo[songId] || no > bySongIdNo[songId])) {
+      bySongId[songId] = label;
+      bySongIdNo[songId] = no;
+    }
+    extractTitleVariants_(r[5] || '').forEach(nt => {
+      if (!byNormTitleNo[nt] || no > byNormTitleNo[nt]) {
+        byNormTitle[nt] = label;
+        byNormTitleNo[nt] = no;
+      }
+    });
+  });
+
+  return { bySongId, byNormTitle };
+}
+
+function findRecentLabel_(recent, songId, title, extraTitles) {
+  if (!recent) return '';
+  if (songId && recent.bySongId[songId]) return recent.bySongId[songId];
+  const titles = [title].concat(Array.isArray(extraTitles) ? extraTitles : []);
+  for (let i = 0; i < titles.length; i++) {
+    const variants = extractTitleVariants_(titles[i] || '');
+    for (let j = 0; j < variants.length; j++) {
+      if (recent.byNormTitle[variants[j]]) return recent.byNormTitle[variants[j]];
+    }
+  }
+  return '';
+}
+function extractSpreadsheetId_(input) {
+  const s = String(input || '').trim();
+  if (!s) return '';
+  const m = s.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : s;
+}
+
+function getOwnedScores_() {
+  const cached = getChunkedCache_('owned_scores');
+  if (cached) return cached;
+
+  const s = getSettingsRaw_();
+  const sheetId = extractSpreadsheetId_(s.owned_sheet_url);
+  if (!sheetId) return [];
+
+  let ss;
+  try {
+    ss = SpreadsheetApp.openById(sheetId);
+  } catch (e) {
+    console.error('所蔵楽譜スプレッドシートを開けません:', e);
+    return [];
+  }
+
+  const targetName = String(s.owned_sheet_name || '').trim();
+  const sh = targetName ? ss.getSheetByName(targetName) : ss.getSheets()[0];
+  if (!sh || sh.getLastRow() <= 1) return [];
+
+  const rows = sh.getDataRange().getDisplayValues();
+  const headers = rows[0].map(h => String(h || '').trim());
+  const findCol = names => {
+    for (const name of names) {
+      const i = headers.findIndex(h => normalizeText_(h) === normalizeText_(name));
+      if (i !== -1) return i;
+    }
+    return -1;
+  };
+
+  const cNo = findCol(['NO.', 'NO', 'No.', 'No']);
+  const cJa = findCol(['曲名（邦題）', '曲名(邦題)', '邦題']);
+  const cEn = findCol(['曲名（英題）', '曲名(英題)', '英題']);
+  const cComp = findCol(['作曲者', '作曲']);
+  const cArr = findCol(['編曲者', '編曲']);
+  const cPub = findCol(['出版社']);
+  const cDur = findCol(['演奏時間']);
+  const cGenre = findCol(['ジャンル']);
+  const cGrade = findCol(['グレード']);
+  const cNote = findCol(['備考']);
+
+  const list = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const titleJa = cJa >= 0 ? String(r[cJa] || '').trim() : '';
+    const titleEn = cEn >= 0 ? String(r[cEn] || '').trim() : '';
+    if (!titleJa && !titleEn) continue;
+
+    const comp = cComp >= 0 ? String(r[cComp] || '').trim() : '';
+    const arr = cArr >= 0 ? String(r[cArr] || '').trim() : '';
+    const rawGenre = cGenre >= 0 ? String(r[cGenre] || '').trim() : '';
+    const category = rawGenre === '映画音楽' ? '映画・ミュージカル音楽' : rawGenre;
+
+    list.push({
+      no: cNo >= 0 ? String(r[cNo] || '').trim() : '',
+      titleJa,
+      titleEn,
+      normJa: normalizeText_(titleJa),
+      normEn: normalizeText_(titleEn),
+      composer: arr ? (comp ? `${comp} / 編曲: ${arr}` : `編曲: ${arr}`) : comp,
+      publisher: cPub >= 0 ? String(r[cPub] || '').trim() : '',
+      duration: cDur >= 0 ? formatDuration_(r[cDur]) : '',
+      category,
+      grade: cGrade >= 0 ? String(r[cGrade] || '').trim() : '',
+      remarks: cNote >= 0 ? String(r[cNote] || '').trim() : ''
+    });
+  }
+
+  putChunkedCache_('owned_scores', list, 600);
+  return list;
+}
+
+function findOwnedMatches_(ownedList, title) {
+  const nt = normalizeText_(title);
+  if (!nt || nt.length < 2) return [];
+  return ownedList
+    .filter(o => (o.normJa && o.normJa === nt) || (o.normEn && o.normEn === nt))
+    .slice(0, 3)
+    .map(o => ({ no: o.no, titleJa: o.titleJa, titleEn: o.titleEn, composer: o.composer, publisher: o.publisher, duration: o.duration, grade: o.grade, category: o.category, remarks: o.remarks }));
+}
+
+function getMembers_() {
+  const cached = getChunkedCache_('members_list');
+  if (cached) return cached;
+  const s = getSettingsRaw_();
+  const sheetId = extractSpreadsheetId_(s.members_sheet_url);
+  if (!sheetId) return [];
+  let ss;
+  try {
+    ss = SpreadsheetApp.openById(sheetId);
+  } catch (e) {
+    console.error('団員名簿スプレッドシートを開けません:', e);
+    return [];
+  }
+  const sh = ss.getSheets()[0]; // 一番左のシート
+  if (!sh || sh.getLastRow() < 1) return [];
+  // B列(2)=パート, C列(3)=名前
+  const rows = sh.getRange(1, 2, sh.getLastRow(), 2).getDisplayValues();
+  const raw = [];
+  const seen = new Set();
+  const nameToParts = {};
+  for (let i = 0; i < rows.length; i++) {
+    const part = String(rows[i][0] || '').trim();
+    const name = String(rows[i][1] || '').trim();
+    if (!part || !name) continue;
+    // 先頭付近の見出し行をスキップ
+    if (i < 5 && /^(パート|part)$/i.test(part) && /^(名前|氏名|お名前|name)$/i.test(name)) continue;
+    const key = `${part}\t${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    raw.push({ part, name });
+    if (!nameToParts[name]) nameToParts[name] = new Set();
+    nameToParts[name].add(part);
+  }
+  const list = raw.map(m => ({
+    part: m.part,
+    name: nameToParts[m.name].size > 1 ? `${m.name}（${m.part}）` : m.name
+  }));
+  putChunkedCache_('members_list', list, 600);
+  return list;
+}
+
+function getClientBootData_() {
+  const listData = getPublicListData_();
+  const recent = getRecentHistoryMap_(listData.settings.excludeRecentN);
+  const ownedScores = getOwnedScores_();
+  const members = getMembers_();
+  const activeSongs = listData.items.map(it => ({
+    title: it.title,
+    normTitle: normalizeText_(it.title),
+    songId: it.songId,
+    submitType: it.submitType
+  }));
+  return {
+    settings: listData.settings,
+    activeSongs,
+    recentByNormTitle: recent.byNormTitle,
+    recentBySongId: recent.bySongId,
+    ownedScores,
+    members
+  };
+}
+
+
+// ==========================================
+// キャッシュ管理 & 公開リスト配信
+// ==========================================
+function putChunkedCache_(baseKey, obj, ttlSec) {
+  const cache = CacheService.getScriptCache();
+  const str = JSON.stringify(obj);
+  const chunkSize = 25000; // UTF-8バイト制限(100KB)を安全に回避
+  const count = Math.ceil(str.length / chunkSize);
+  if (count > 30) return;
+  const map = {};
+  map[baseKey + '_meta'] = String(count);
+  for (let i = 0; i < count; i++) {
+    map[baseKey + '_' + i] = str.slice(i * chunkSize, (i + 1) * chunkSize);
+  }
+  cache.putAll(map, ttlSec || 300);
+}
+
+function getChunkedCache_(baseKey) {
+  const cache = CacheService.getScriptCache();
+  const meta = cache.get(baseKey + '_meta');
+  if (!meta) return null;
+  const count = parseInt(meta, 10);
+  const keys = [];
+  for (let i = 0; i < count; i++) keys.push(baseKey + '_' + i);
+  const parts = cache.getAll(keys);
+  let str = '';
+  for (let i = 0; i < count; i++) {
+    if (parts[keys[i]] === undefined) return null;
+    str += parts[keys[i]];
+  }
+  try { return JSON.parse(str); } catch (e) { return null; }
+}
+
+function clearAllCaches_() {
+  const cache = CacheService.getScriptCache();
+  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list'];
+  const keys = [];
+  bases.forEach(b => {
+    keys.push(b + '_meta');
+    for (let i = 0; i < 30; i++) keys.push(b + '_' + i);
+  });
+  cache.removeAll(keys);
+}
+
+function clearAllCachesWithAlert() {
+  clearAllCaches_();
+  SpreadsheetApp.getUi().alert('更新完了', '閲覧ページと過去曲一覧のキャッシュを更新しました。', SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function getPublicListData_() {
+  const cached = getChunkedCache_('public_list');
+  if (cached) return cached;
+
+  const settings = getPublicSettings_();
+  const recent = getRecentHistoryMap_(settings.excludeRecentN);
+  const ownedList = getOwnedScores_();
+  const sub = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
+  const items = [];
+
+  if (sub && sub.getLastRow() > 1) {
+    const rows = sub.getDataRange().getDisplayValues().slice(1);
+    rows.forEach(r => {
+      if (String(r[1] || '').trim() !== settings.roundId) return;
+      if (String(r[3] || '').trim() !== '有効') return;
+
+      const songId = String(r[12] || '').trim();
+      const title = String(r[13] || '').trim();
+      const salesType = String(r[18] || '');
+      const recentLabel = findRecentLabel_(recent, songId, title);
+      const priceNum = Number(String(r[19] || '').replace(/[^\d]/g, '')) || 0;
+      const ownedMatches = (salesType === '所蔵（既存）' || salesType === '個人所有') ? [] : findOwnedMatches_(ownedList, title);
+
+      items.push({
+        submissionId: String(r[0] || ''),
+        submittedAt: String(r[2] || ''),
+        submitType: String(r[4] || '新規投稿'),
+        originRound: String(r[5] || ''),
+        carryoverCount: parseInt(r[6], 10) || 0,
+        prevVotes: String(r[7] || ''),
+        submitterName: settings.showSubmitter ? String(r[8] || '') : '',
+        songId,
+        title,
+        composer: String(r[14] || ''),
+        category: String(r[15] || ''),
+        partGroup: String(r[16] || ''),
+        publisher: String(r[17] || ''),
+        salesType,
+        estimatedPrice: priceNum,
+        grade: String(r[20] || ''),
+        duration: formatDuration_(r[21] || ''),
+        formation: String(r[22] || ''),
+        youtubeUrl: String(r[23] || ''),
+        publisherUrl: String(r[24] || ''),
+        remarks: String(r[25] || ''),
+        recentConcert: recentLabel,
+        ownedMatches
+      });
+    });
+  }
+
+  items.sort((a, b) => {
+    const oA = CATEGORY_ORDER[a.category] || 99;
+    const oB = CATEGORY_ORDER[b.category] || 99;
+    if (oA !== oB) return oA - oB;
+    const dA = a.duration || '99:99:99';
+    const dB = b.duration || '99:99:99';
+    if (dA < dB) return -1;
+    if (dA > dB) return 1;
+    return a.submittedAt.localeCompare(b.submittedAt);
+  });
+
+  const payload = { settings, items, updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm') };
+  putChunkedCache_('public_list', payload, 300);
+  return payload;
+}
+
+function getSongsMasterData_() {
+  const cached = getChunkedCache_('songs_master');
+  if (cached) return cached;
+
+  const settings = getPublicSettings_();
+  const recent = getRecentHistoryMap_(settings.excludeRecentN);
+  const ownedList = getOwnedScores_();
+  const sg = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SONGS);
+
+  const usedOwnedIdx = new Set();
+  const catalog = [];
+
+  // 1) Songsを軸に、邦題/英題が一致する所蔵楽譜を自動合体
+  if (sg && sg.getLastRow() > 1) {
+    const rows = sg.getDataRange().getDisplayValues().slice(1);
+    rows.forEach(r => {
+      const songId = String(r[0] || '').trim();
+      const title = String(r[1] || '').trim();
+      if (!title) return;
+      const nt = normalizeText_(title);
+
+      const hitIndices = [];
+      ownedList.forEach((o, oi) => {
+        if ((o.normJa && o.normJa === nt) || (o.normEn && o.normEn === nt)) {
+          hitIndices.push(oi);
+          usedOwnedIdx.add(oi);
+        }
+      });
+      const owned = hitIndices.length > 0 ? ownedList[hitIndices[0]] : null;
+
+      const sComp = String(r[3] || '').trim();
+      const sCatRaw = String(r[4] || '').trim();
+      const sCat = sCatRaw === '映画音楽' ? '映画・ミュージカル音楽' : sCatRaw;
+      const sPub = String(r[5] || '').trim();
+      const sSales = String(r[6] || '').trim();
+      const sPrice = Number(String(r[7] || '').replace(/[^\d]/g, '')) || 0;
+      const sGrade = String(r[8] || '').trim();
+      const sDur = formatDuration_(r[9] || '');
+      const sForm = String(r[10] || '').trim();
+      const sYt = String(r[11] || '').trim();
+      const sUrl = String(r[12] || '').trim();
+      const lastRound = String(r[13] || '').trim();
+      const recentLabel = findRecentLabel_(recent, songId, title, owned ? [owned.titleEn] : []);
+
+      const ownedComp = owned ? owned.composer : '';
+      const composerDiffers = !!(owned && sComp && ownedComp && normalizeText_(sComp) !== normalizeText_(ownedComp));
+
+      catalog.push({
+        source: owned ? 'both' : 'song',
+        songId,
+        title,
+        titleEn: owned ? owned.titleEn : '',
+        composer: sComp || ownedComp,
+        ownedComposer: composerDiffers ? ownedComp : '',
+        category: sCat || (owned ? owned.category : ''),
+        publisher: sPub || (owned ? owned.publisher : ''),
+        salesType: owned ? '所蔵（既存）' : (sSales || '購入'),
+        estimatedPrice: owned ? 0 : sPrice,
+        grade: sGrade || (owned ? owned.grade : ''),
+        duration: sDur || (owned ? owned.duration : ''),
+        formation: sForm,
+        youtubeUrl: sYt,
+        publisherUrl: sUrl,
+        ownedNo: owned ? owned.no : '',
+        ownedRemarks: owned ? owned.remarks : '',
+        ownedCount: hitIndices.length,
+        hasDetails: !!(sForm && sYt),
+        lastRound,
+        recentConcert: recentLabel
+      });
+    });
+  }
+
+  // 2) Songsにまだ無い所蔵楽譜を追加
+  ownedList.forEach((o, oi) => {
+    if (usedOwnedIdx.has(oi)) return;
+    const displayTitle = o.titleJa || o.titleEn;
+    const recentLabel = findRecentLabel_(recent, '', o.titleJa, [o.titleEn]);
+    catalog.push({
+      source: 'owned',
+      songId: '',
+      title: displayTitle,
+      titleEn: o.titleJa ? o.titleEn : '',
+      composer: o.composer,
+      ownedComposer: '',
+      category: o.category,
+      publisher: o.publisher,
+      salesType: '所蔵（既存）',
+      estimatedPrice: 0,
+      grade: o.grade,
+      duration: o.duration,
+      formation: '',
+      youtubeUrl: '',
+      publisherUrl: '',
+      ownedNo: o.no,
+      ownedRemarks: o.remarks,
+      ownedCount: 1,
+      hasDetails: false,
+      lastRound: '',
+      recentConcert: recentLabel
+    });
+  });
+
+  // 並び順：所蔵(完全版) → 所蔵(要補完) → 過去投稿(未所蔵) → 五十音順
+  const rank = x => x.source === 'both' ? (x.hasDetails ? 0 : 1) : (x.source === 'owned' ? 1 : 2);
+  catalog.sort((a, b) => {
+    const rDiff = rank(a) - rank(b);
+    if (rDiff !== 0) return rDiff;
+    return a.title.localeCompare(b.title, 'ja');
+  });
+
+  const payload = { songs: catalog };
+  putChunkedCache_('songs_master', payload, 300);
+  return payload;
+}
+
+// ==========================================
+// 投稿受付（追記方式 ＋ 排他ロック ＋ 二重防止 ＋ 制限チェック）
+// ==========================================
+function handleSubmit_(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const settings = getPublicSettings_();
+    if (settings.isClosed) {
+      return { success: false, error: '現在は募集期間外（または締め切り済み）のため投稿できません。' };
+    }
+
+    const requestId = String(body.clientRequestId || '').trim();
+    const submitterName = String(body.submitterName || '').trim();
+    const normName = normalizeText_(submitterName);
+    const pin = String(body.pin || '').trim();
+    const items = Array.isArray(body.songs) ? body.songs : [];
+
+    if (!submitterName || !normName) return { success: false, error: '投稿者名を入力してください。' };
+    if (pin.length < 4) return { success: false, error: '本人確認用のPIN／合言葉は4文字以上で入力してください。' };
+    if (items.length === 0) return { success: false, error: '少なくとも1曲は入力してください。' };
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+    const songsSheet = ss.getSheetByName(SHEETS.SONGS);
+    if (!subSheet || !songsSheet) {
+      return { success: false, error: 'シートが初期化されていません。選曲係に連絡してください。' };
+    }
+
+    const pinHash = hashPin_(normName, pin);
+    const subRows = subSheet.getLastRow() > 1 ? subSheet.getDataRange().getDisplayValues().slice(1) : [];
+
+    if (requestId) {
+      const cache = CacheService.getScriptCache();
+      if (cache.get('req_' + requestId) || subRows.some(r => String(r[11] || '') === requestId)) {
+        return { success: true, duplicateIgnored: true, message: 'すでに受け付け済みです。' };
+      }
+    }
+
+    let existingTotal = 0, existingPart1 = 0, existingPart2 = 0;
+    for (let i = 0; i < subRows.length; i++) {
+      const r = subRows[i];
+      if (String(r[1] || '') !== settings.roundId) continue;
+      if (String(r[3] || '') !== '有効') continue;
+      if (String(r[9] || '') !== normName) continue;
+
+      if (String(r[10] || '') !== pinHash) {
+        return {
+          success: false,
+          error: 'このお名前で既に投稿されていますが、PIN／合言葉が一致しません。\n同じPINを入力するか、別名（例：パート名付き）でご投稿ください。'
+        };
+      }
+      existingTotal++;
+      if (r[16] === '第1部系') existingPart1++;
+      else existingPart2++;
+    }
+
+    let addPart1 = 0, addPart2 = 0;
+    const cleaned = [];
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i];
+      const title = String(s.title || '').trim();
+      const composer = String(s.composer || '').trim();
+      let category = String(s.category || '').trim();
+      if (category === '映画音楽') category = '映画・ミュージカル音楽';
+      const publisher = String(s.publisher || '').trim();
+      const salesType = String(s.salesType || '').trim();
+      const rawPriceStr = String(s.estimatedPrice ?? '').replace(/[^\d]/g, '');
+      const grade = String(s.grade || '').trim();
+      const duration = formatDuration_(String(s.duration || '').trim());
+      const youtubeUrl = String(s.youtubeUrl || '').trim();
+      const publisherUrl = String(s.publisherUrl || '').trim();
+      const formation = String(s.formation || '').trim();
+      const remarks = String(s.remarks || '').trim();
+
+      if (!title || !composer || !category || !publisher || !salesType || rawPriceStr === '' || !grade || !youtubeUrl || !formation) {
+        return { success: false, error: `${i + 1}曲目に未入力の必須項目があります。` };
+      }
+      if (!PART1_CATEGORIES.includes(category) && !PART2_CATEGORIES.includes(category)) {
+        return { success: false, error: `${i + 1}曲目のジャンル「${category}」が不正です。選択肢から選んでください。` };
+      }
+      if (!duration) {
+        return { success: false, error: `${i + 1}曲目の演奏時間は「9:30」や「9分30秒」の形式で入力してください。` };
+      }
+
+      const partGroup = PART1_CATEGORIES.includes(category) ? '第1部系' : '第2部系';
+      if (partGroup === '第1部系') addPart1++; else addPart2++;
+      const normalizedPrice = (salesType === '所蔵（既存）' || salesType === '個人所有') ? 0 : Number(rawPriceStr);
+
+      cleaned.push({
+        quotedSongId: String(s.songId || '').trim(),
+        title, composer, category, partGroup, publisher, salesType,
+        estimatedPrice: normalizedPrice, grade, duration, youtubeUrl, publisherUrl, formation, remarks
+      });
+    }
+
+    if (settings.maxTotal > 0 && existingTotal + cleaned.length > settings.maxTotal) {
+      const rem = Math.max(0, settings.maxTotal - existingTotal);
+      return { success: false, error: `投稿上限（合計${settings.maxTotal}曲）を超えます。現在の残り枠：${rem}曲。\n差し替えたい場合は「自分の投稿を確認・取り下げ」から先に取り下げてください。` };
+    }
+    if (settings.maxPart1 > 0 && existingPart1 + addPart1 > settings.maxPart1) {
+      const rem = Math.max(0, settings.maxPart1 - existingPart1);
+      return { success: false, error: `第1部系（吹奏楽曲・オケ編曲）の上限（${settings.maxPart1}曲）を超えます。残り枠：${rem}曲。` };
+    }
+    if (settings.maxPart2 > 0 && existingPart2 + addPart2 > settings.maxPart2) {
+      const rem = Math.max(0, settings.maxPart2 - existingPart2);
+      return { success: false, error: `第2部系（ポップス・映画等）の上限（${settings.maxPart2}曲）を超えます。残り枠：${rem}曲。` };
+    }
+
+    const songRows = songsSheet.getLastRow() > 1 ? songsSheet.getDataRange().getDisplayValues() : [SONG_HEADERS];
+    const songRowByNorm = {};
+    const songRowById = {};
+    for (let i = 1; i < songRows.length; i++) {
+      if (songRows[i][0]) songRowById[songRows[i][0]] = i;
+      if (songRows[i][2]) songRowByNorm[songRows[i][2]] = i;
+    }
+    let nextSongNum = getNextSongNumber_(songRows);
+    const recent = getRecentHistoryMap_(settings.excludeRecentN);
+    const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+
+    const newSubRows = [];
+    const newSongRows = [];
+    const batchSongIdByNorm = {};
+
+    cleaned.forEach(item => {
+      const normTitle = normalizeText_(item.title);
+      const isQuoted = !!item.quotedSongId;
+      const existIdx = item.quotedSongId && songRowById[item.quotedSongId] !== undefined
+        ? songRowById[item.quotedSongId]
+        : (songRowByNorm[normTitle] !== undefined ? songRowByNorm[normTitle] : -1);
+
+      let songId = '';
+      if (existIdx !== -1) {
+        songId = songRows[existIdx][0];
+        // ★既存Songsの「空欄のみ」安全に自動補完（既存値は上書きしない）
+        const sr = songRows[existIdx];
+        const fillBlank = (colIdx, val) => {
+          if (!String(sr[colIdx] || '').trim() && val !== '' && val !== undefined) {
+            songsSheet.getRange(existIdx + 1, colIdx + 1).setValue(val);
+            sr[colIdx] = String(val);
+          }
+        };
+        fillBlank(3, item.composer);
+        fillBlank(4, item.category);
+        fillBlank(5, item.publisher);
+        if (item.salesType === '所蔵（既存）' || (!String(sr[6] || '').trim() && item.salesType !== '個人所有')) {
+          fillBlank(6, item.salesType);
+        }
+        const curPrice = Number(String(sr[7] || '').replace(/[^\d]/g, '')) || 0;
+        if (curPrice === 0 && item.estimatedPrice > 0 && item.salesType !== '個人所有') {
+          songsSheet.getRange(existIdx + 1, 8).setValue(item.estimatedPrice).setNumberFormat('#,##0');
+          sr[7] = String(item.estimatedPrice);
+        }
+        fillBlank(8, item.grade);
+        if (!String(sr[9] || '').trim() && item.duration) {
+          songsSheet.getRange(existIdx + 1, 10).setValue(item.duration).setNumberFormat('[h]:mm:ss');
+          sr[9] = item.duration;
+        }
+        fillBlank(10, item.formation);
+        fillBlank(11, item.youtubeUrl);
+        fillBlank(12, item.publisherUrl);
+        songsSheet.getRange(existIdx + 1, 14, 1, 2).setValues([[settings.roundName, nowStr]]);
+      } else if (batchSongIdByNorm[normTitle]) {
+        songId = batchSongIdByNorm[normTitle];
+      } else {
+        songId = 'S' + String(nextSongNum++).padStart(4, '0');
+        batchSongIdByNorm[normTitle] = songId;
+        newSongRows.push([
+          songId, item.title, normTitle, item.composer, item.category,
+          item.publisher,
+          item.salesType === '個人所有' ? '' : item.salesType,
+          item.salesType === '個人所有' ? '' : item.estimatedPrice,
+          item.grade, item.duration, item.formation, item.youtubeUrl, item.publisherUrl,
+          settings.roundName, nowStr
+        ]);
+      }
+
+      const recentLabel = findRecentLabel_(recent, songId, item.title);
+      const submissionId = 'SUB-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+      const submitType = isQuoted ? '過去曲再提案' : '新規投稿';
+
+      newSubRows.push([
+        submissionId, settings.roundId, nowStr, '有効', submitType,
+        settings.roundId, 0, '', submitterName,
+        normName, pinHash, requestId,
+        songId, item.title, item.composer, item.category, item.partGroup,
+        item.publisher, item.salesType, item.estimatedPrice, item.grade, item.duration,
+        item.formation, item.youtubeUrl, item.publisherUrl, item.remarks,
+        recentLabel ? `要確認(${recentLabel})` : ''
+      ]);
+    });
+
+    const subStartRow = subSheet.getLastRow() + 1;
+    subSheet.getRange(subStartRow, 1, newSubRows.length, 27).setValues(newSubRows);
+    subSheet.getRange(subStartRow, 2, newSubRows.length, 1).setNumberFormat('@');
+    subSheet.getRange(subStartRow, 20, newSubRows.length, 1).setNumberFormat('#,##0');
+    subSheet.getRange(subStartRow, 22, newSubRows.length, 1).setNumberFormat('[h]:mm:ss');
+    subSheet.getRange(subStartRow, 30, newSubRows.length, 1).insertCheckboxes();
+
+    if (newSongRows.length > 0) {
+      const sgStartRow = songsSheet.getLastRow() + 1;
+      songsSheet.getRange(sgStartRow, 1, newSongRows.length, SONG_HEADERS.length).setValues(newSongRows);
+      songsSheet.getRange(sgStartRow, 8, newSongRows.length, 1).setNumberFormat('#,##0');
+      songsSheet.getRange(sgStartRow, 10, newSongRows.length, 1).setNumberFormat('[h]:mm:ss');
+    }
+
+    if (requestId) CacheService.getScriptCache().put('req_' + requestId, '1', 600);
+    clearAllCaches_();
+
+    return {
+      success: true,
+      addedCount: newSubRows.length,
+      counts: { total: existingTotal + cleaned.length, part1: existingPart1 + addPart1, part2: existingPart2 + addPart2 }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================
+// 自分の投稿の確認・取り下げ（論理削除）
+// ==========================================
+function handleGetMySubmissions_(body) {
+  const settings = getPublicSettings_();
+  const normName = normalizeText_(body.submitterName || '');
+  const pin = String(body.pin || '').trim();
+  if (!normName || !pin) return { success: false, error: '投稿者名とPINを入力してください。' };
+
+  const pinHash = hashPin_(normName, pin);
+  const subSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
+  const items = [];
+  let mismatchFound = false;
+
+  if (subSheet && subSheet.getLastRow() > 1) {
+    const rows = subSheet.getDataRange().getDisplayValues().slice(1);
+    rows.forEach(r => {
+      if (String(r[1] || '') !== settings.roundId) return;
+      if (String(r[3] || '') !== '有効') return;
+      if (String(r[9] || '') !== normName) return;
+      if (String(r[10] || '') !== pinHash) { mismatchFound = true; return; }
+      items.push({
+        submissionId: String(r[0] || ''),
+        submittedAt: String(r[2] || ''),
+        submitType: String(r[4] || ''),
+        title: String(r[13] || ''),
+        composer: String(r[14] || ''),
+        category: String(r[15] || ''),
+        partGroup: String(r[16] || ''),
+        publisher: String(r[17] || ''),
+        salesType: String(r[18] || ''),
+        estimatedPrice: Number(String(r[19] || '').replace(/[^\d]/g, '')) || 0,
+        duration: formatDuration_(r[21] || '')
+      });
+    });
+  }
+
+  if (items.length === 0 && mismatchFound) {
+    return { success: false, error: 'PIN／合言葉が一致しません。' };
+  }
+  return { success: true, settings, items };
+}
+
+function handleWithdraw_(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const settings = getPublicSettings_();
+    if (settings.isClosed) {
+      return { success: false, error: '募集期間終了後は取り下げできません。選曲係へご連絡ください。' };
+    }
+    const normName = normalizeText_(body.submitterName || '');
+    const pin = String(body.pin || '').trim();
+    const targetId = String(body.submissionId || '').trim();
+    if (!normName || !pin || !targetId) return { success: false, error: '必要な情報が不足しています。' };
+
+    const pinHash = hashPin_(normName, pin);
+    const subSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
+    if (!subSheet || subSheet.getLastRow() <= 1) return { success: false, error: '対象の投稿が見つかりません。' };
+
+    const rows = subSheet.getDataRange().getDisplayValues();
+    for (let i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || '') !== targetId) continue;
+      if (String(rows[i][1] || '') !== settings.roundId) return { success: false, error: '今回の募集の投稿ではないため取り下げできません。' };
+      if (String(rows[i][9] || '') !== normName || String(rows[i][10] || '') !== pinHash) {
+        return { success: false, error: '本人確認に失敗しました。' };
+      }
+      if (String(rows[i][3] || '') !== '有効') return { success: false, error: 'すでに取り下げ済みです。' };
+      subSheet.getRange(i + 1, 4).setValue('取り下げ');
+      clearAllCaches_();
+      return { success: true, message: '投稿を取り下げました。' };
+    }
+    return { success: false, error: '対象の投稿が見つかりません。' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================
+// 団員投票用Googleフォームの自動作成（パターンA：1曲1問・詳細付き・チェックボックス1択）
+// ==========================================
+function createVotingForm() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const listData = getPublicListData_();
+  const settings = listData.settings;
+  const items = listData.items;
+
+  if (items.length === 0) {
+    ui.alert('お知らせ', `現在の募集回次（${settings.roundId}）に有効な投稿が1件もありません。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const confirm = ui.alert(
+    '投票フォームの作成',
+    `${settings.roundName}（${items.length}曲）の団員投票用Googleフォームを作成し、回答先をこのスプレッドシートへ接続します。\nよろしいですか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const form = FormApp.create(`${settings.roundName} 選曲アンケート（やってみたい曲調査）`);
+  const listUrl = settings.publicSiteUrl ? `${settings.publicSiteUrl.replace(/\/$/, '')}/list.html` : '';
+  form.setDescription(
+    `演奏してみたいと思う曲に「演奏してみたい」のチェックを入れて送信してください（何曲でも選択可能です）。\n` +
+    (listUrl ? `\n一覧・検索・楽器編成の確認はこちら：\n${listUrl}\n` : '') +
+    `\n※参考音源URLや演奏時間・概算費用は各曲の説明欄に記載しています。`
+  );
+
+  form.addTextItem().setTitle('お名前（重複回答の確認用）').setRequired(true);
+
+  let currentGenre = '';
+  items.forEach(it => {
+    if (it.category !== currentGenre) {
+      currentGenre = it.category;
+      form.addSectionHeaderItem().setTitle(`■ ${currentGenre}（${it.partGroup}）`);
+    }
+    const priceText = it.estimatedPrice ? `¥${Number(it.estimatedPrice).toLocaleString()}` : '¥0 / 要確認';
+    const helpLines = [
+      `作編曲：${it.composer}`,
+      `出版社：${it.publisher}（${it.salesType}／概算 ${priceText}）`,
+      `グレード：${it.grade} ／ 演奏時間：${it.duration}`,
+      `参考音源：${it.youtubeUrl}`
+    ];
+    if (it.remarks) helpLines.push(`備考：${it.remarks}`);
+    if (it.submitType === '前回持越し') {
+      helpLines.push(`※前回高関心からの持越し（持越${it.carryoverCount}回目${it.prevVotes ? '・前回 ' + it.prevVotes : ''}）`);
+    }
+    if (it.recentConcert) {
+      helpLines.push(`※参考：直近演奏履歴あり（${it.recentConcert}）`);
+    }
+
+    form.addCheckboxItem()
+      .setTitle(`[${it.submissionId}] ${it.title}`)
+      .setHelpText(helpLines.join('\n'))
+      .setChoiceValues(['演奏してみたい'])
+      .setRequired(false);
+  });
+
+  const beforeIds = new Set(ss.getSheets().map(s => s.getSheetId()));
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  SpreadsheetApp.flush();
+  Utilities.sleep(1500);
+
+  let responseSheetName = '';
+  const newSheet = ss.getSheets().find(s => !beforeIds.has(s.getSheetId()));
+  if (newSheet) {
+    const baseName = `投票回答_${settings.roundId}`;
+    responseSheetName = ss.getSheetByName(baseName)
+      ? `${baseName}_${Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MMdd_HHmm')}`
+      : baseName;
+    newSheet.setName(responseSheetName);
+  }
+
+  const publishedUrl = form.getPublishedUrl();
+  const editUrl = form.getEditUrl();
+  setSettingValue_('voting_form_url', publishedUrl);
+  if (responseSheetName) setSettingValue_('voting_response_sheet', responseSheetName);
+  clearAllCaches_();
+
+  ui.alert(
+    '🎉 投票フォームを作成しました！',
+    `回答タブ「${responseSheetName || 'フォームの回答'}」をこのスプレッドシートに追加しました。\n\n【団員共有用URL（回答URL）】\n${publishedUrl}\n\n【管理者用編集URL】\n${editUrl}\n\n※回答URLは Settings シートにも保存しました。\n※閲覧ページ(list.html)にボタンを出したい時は Settings の show_voting_link を TRUE にしてください。`,
+    ui.ButtonSet.OK
+  );
+}
+
+// ==========================================
+// 投票結果を集計して Submissions（投票希望数・投票率）へ反映
+// ==========================================
+function aggregateVotesToSubmissions() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getPublicSettings_();
+  const resSheetName = settings.votingResponseSheet;
+
+  if (!resSheetName) {
+    ui.alert('エラー', 'Settingsシートの「voting_response_sheet」に投票回答タブ名が設定されていません。', ui.ButtonSet.OK);
+    return;
+  }
+  const resSheet = ss.getSheetByName(resSheetName);
+  const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  if (!resSheet || !subSheet) {
+    ui.alert('エラー', `シート「${resSheetName}」または「Submissions」が見つかりません。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const resRows = resSheet.getDataRange().getDisplayValues();
+  if (resRows.length <= 1) {
+    ui.alert('お知らせ', 'まだ投票回答が0件です。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const resHeaders = resRows[0];
+  const answers = resRows.slice(1).filter(r => r.some(c => String(c || '').trim() !== ''));
+  const totalVoters = answers.length;
+
+  const voteCounts = {};
+  for (let col = 0; col < resHeaders.length; col++) {
+    const m = String(resHeaders[col] || '').match(/^\[(SUB-[A-Z0-9]+)\]/);
+    if (!m) continue;
+    const subId = m[1];
+    let cnt = 0;
+    answers.forEach(r => { if (String(r[col] || '').trim() !== '') cnt++; });
+    voteCounts[subId] = cnt;
+  }
+
+  const subLastRow = subSheet.getLastRow();
+  if (subLastRow <= 1) return;
+  const subRows = subSheet.getDataRange().getDisplayValues().slice(1);
+  let updated = 0;
+
+  for (let i = 0; i < subRows.length; i++) {
+    const subId = String(subRows[i][0] || '').trim();
+    if (voteCounts[subId] !== undefined) {
+      const cnt = voteCounts[subId];
+      const rate = totalVoters > 0 ? cnt / totalVoters : 0;
+      subSheet.getRange(i + 2, 28, 1, 2).setValues([[cnt, rate]]);
+      subSheet.getRange(i + 2, 29).setNumberFormat('0.0%');
+      updated++;
+    }
+  }
+
+  ui.alert('集計完了', `回答者数：${totalVoters} 名\n集計を反映した曲数：${updated} 曲\n\n※Submissionsシートを「投票希望数」や「投票率」で並べ替えて選考・持越しチェックにご活用ください。`, ui.ButtonSet.OK);
+}
+
+// ==========================================
+// 関心度が高かった曲の一部持越し（A案：選曲係チェック済みのみ）
+// ==========================================
+function carryOverCheckedSongs() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getPublicSettings_();
+  const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  if (!subSheet || subSheet.getLastRow() <= 1) return;
+
+  const rows = subSheet.getDataRange().getDisplayValues().slice(1);
+
+  const currentNorms = new Set();
+  const currentSongIds = new Set();
+  rows.forEach(r => {
+    if (String(r[1] || '') === settings.roundId && String(r[3] || '') === '有効') {
+      if (r[12]) currentSongIds.add(String(r[12]).trim());
+      if (r[13]) currentNorms.add(normalizeText_(r[13]));
+    }
+  });
+
+  const candidates = [];
+  const seenBatchNorms = new Set();
+  const seenBatchSongIds = new Set();
+  let sameRoundCount = 0, skippedByLimit = 0, skippedAdopted = 0, skippedDup = 0;
+
+  rows.forEach((r, idx) => {
+    if (String(r[29] || '').toUpperCase() !== 'TRUE') return;
+    if (String(r[3] || '') !== '有効') return;
+
+    if (String(r[1] || '') === settings.roundId) { sameRoundCount++; return; }
+
+    const decision = String(r[31] || '').trim();
+    if (decision && decision !== '不採用' && decision !== '次点持越') { skippedAdopted++; return; }
+
+    const prevCount = parseInt(r[6], 10) || 0;
+    if (settings.carryoverMaxTimes > 0 && prevCount >= settings.carryoverMaxTimes) { skippedByLimit++; return; }
+
+    const songId = String(r[12] || '').trim();
+    const normTitle = normalizeText_(r[13] || '');
+    if ((songId && (currentSongIds.has(songId) || seenBatchSongIds.has(songId))) || currentNorms.has(normTitle) || seenBatchNorms.has(normTitle)) {
+      skippedDup++;
+      return;
+    }
+
+    if (songId) seenBatchSongIds.add(songId);
+    if (normTitle) seenBatchNorms.add(normTitle);
+    candidates.push({ rowIndex: idx + 2, row: r });
+  });
+
+  if (candidates.length === 0) {
+    let msg = `今回の募集回次（${settings.roundId}）へ持ち越せる曲が見つかりませんでした。`;
+    if (sameRoundCount > 0) {
+      msg += `\n\n⚠️ チェックされた ${sameRoundCount} 曲は、すでに現在の round_id（${settings.roundId}）の曲です。\n先に Settings シートの「round_id」を新しい回次（例: 2027_2）に書き換えてから実行してください。`;
+    }
+    if (skippedByLimit > 0) msg += `\n・持越し回数上限（${settings.carryoverMaxTimes}回）超過：${skippedByLimit}曲`;
+    if (skippedAdopted > 0) msg += `\n・採用済みのため除外：${skippedAdopted}曲`;
+    if (skippedDup > 0) msg += `\n・すでに今回分へ登録済み（または重複チェック）：${skippedDup}曲`;
+    ui.alert('お知らせ', msg, ui.ButtonSet.OK);
+    return;
+  }
+
+  const confirm = ui.alert(
+    '持越しの確認',
+    `チェックされた ${candidates.length} 曲を、今回の募集回次（${settings.roundId}）へ持ち越します。\n（※持越し分は団員の個人上限枠を消費しません）\n\nよろしいですか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const freshRows = subSheet.getLastRow() > 1 ? subSheet.getDataRange().getDisplayValues().slice(1) : [];
+    const freshNorms = new Set();
+    const freshSongIds = new Set();
+    freshRows.forEach(r => {
+      if (String(r[1] || '').trim() === settings.roundId && String(r[3] || '').trim() === '有効') {
+        if (r[12]) freshSongIds.add(String(r[12]).trim());
+        if (r[13]) freshNorms.add(normalizeText_(r[13]));
+      }
+    });
+
+    const recent = getRecentHistoryMap_(settings.excludeRecentN);
+    const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+    const newRows = [];
+    const processed = [];
+
+    candidates.forEach(c => {
+      const r = c.row;
+      const songId = String(r[12] || '').trim();
+      const title = String(r[13] || '').trim();
+      const normTitle = normalizeText_(title);
+      if ((songId && freshSongIds.has(songId)) || freshNorms.has(normTitle)) {
+        skippedDup++;
+        return;
+      }
+      const recentLabel = findRecentLabel_(recent, songId, title);
+      const prevVotes = r[27] ? `${r[27]}票${r[28] ? '(' + r[28] + ')' : ''}` : String(r[7] || '');
+      const nextCarryCount = (parseInt(r[6], 10) || 0) + 1;
+      const originRound = String(r[5] || r[1] || '');
+      const newSubId = 'SUB-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+      const salesType = String(r[18] || '').trim();
+      const priceNum = (salesType === '所蔵（既存）' || salesType === '個人所有')
+        ? 0
+        : (Number(String(r[19] || '').replace(/[^\d]/g, '')) || 0);
+
+      newRows.push([
+        newSubId, settings.roundId, nowStr, '有効', '前回持越し',
+        originRound, nextCarryCount, prevVotes, '前回持越し',
+        '', '', '',
+        songId, title, r[14], r[15], r[16],
+        r[17], salesType, priceNum, r[20], formatDuration_(r[21] || ''),
+        r[22], r[23], r[24], r[25],
+        recentLabel ? `要確認(${recentLabel})` : ''
+      ]);
+      if (songId) freshSongIds.add(songId);
+      if (normTitle) freshNorms.add(normTitle);
+      processed.push(c);
+    });
+
+    if (newRows.length === 0) {
+      ui.alert('お知らせ', `持ち越せる新規対象曲がありませんでした。（重複スキップ：${skippedDup}曲）`, ui.ButtonSet.OK);
+      return;
+    }
+
+    const startRow = subSheet.getLastRow() + 1;
+    subSheet.getRange(startRow, 1, newRows.length, 27).setValues(newRows);
+    subSheet.getRange(startRow, 2, newRows.length, 1).setNumberFormat('@');
+    subSheet.getRange(startRow, 20, newRows.length, 1).setNumberFormat('#,##0');
+    subSheet.getRange(startRow, 22, newRows.length, 1).setNumberFormat('[h]:mm:ss');
+    subSheet.getRange(startRow, 30, newRows.length, 1).insertCheckboxes();
+
+    processed.forEach(c => subSheet.getRange(c.rowIndex, 30).setValue(false));
+    clearAllCaches_();
+
+    let doneMsg = `${newRows.length} 曲を ${settings.roundId} へ持ち越しました！`;
+    if (skippedByLimit > 0) doneMsg += `\n（持越し上限超過でスキップ：${skippedByLimit}曲）`;
+    if (skippedDup > 0) doneMsg += `\n（重複のためスキップ：${skippedDup}曲）`;
+    ui.alert('完了', doneMsg, ui.ButtonSet.OK);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================
+// 旧シート（第34回候補曲）からの持越し機能
+// ==========================================
+function findHeaderCol_(headers, candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const target = normalizeText_(candidates[i]);
+    const idx = headers.findIndex(h => normalizeText_(h) === target);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+function isScrapableUrl_(url) {
+  const u = String(url || '').trim();
+  if (!/^https?:\/\//i.test(u)) return false;
+  return u.includes('fostermusic.jp') ||
+    u.includes('gakufu.co.jp') ||
+    u.includes('rocketmusic') ||
+    u.includes('winds-score.com') ||
+    u.includes('brain-shop.net') ||
+    u.includes('ymm.co.jp') ||
+    u.includes('cafua.shop') ||
+    u.includes('cafua');
+}
+
+function ensureLegacyCarryoverColumn_(legacySheet) {
+  const lastRow = legacySheet.getLastRow();
+  const lastCol = Math.max(legacySheet.getLastColumn(), 1);
+  const headers = legacySheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(h => String(h || '').trim());
+
+  let colIdx = findHeaderCol_(headers, ['次回持越', '持越', '持ち越し']);
+  let created = false;
+  if (colIdx === -1) {
+    colIdx = lastCol;
+    const colNum = colIdx + 1;
+    legacySheet.getRange(1, colNum).setValue('次回持越').setFontWeight('bold').setBackground('#fff2cc');
+    created = true;
+  }
+
+  const colNum = colIdx + 1;
+  if (lastRow > 1) {
+    legacySheet.getRange(2, colNum, lastRow - 1, 1).insertCheckboxes();
+  }
+  return { colIdx, colNum, created };
+}
+
+function carryOverFromLegacySheet() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const legacySheet = ss.getSheetByName(SHEETS.LEGACY);
+  const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  const songsSheet = ss.getSheetByName(SHEETS.SONGS);
+
+  if (!legacySheet) {
+    ui.alert('エラー', `「${SHEETS.LEGACY}」シートが見つかりません。`, ui.ButtonSet.OK);
+    return;
+  }
+  if (!subSheet || !songsSheet) {
+    ui.alert('エラー', '「Submissions」または「Songs」シートが見つかりません。先に初期セットアップを実行してください。', ui.ButtonSet.OK);
+    return;
+  }
+  if (legacySheet.getLastRow() <= 1) {
+    ui.alert('お知らせ', `「${SHEETS.LEGACY}」にデータがありません。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const legacyRows = legacySheet.getDataRange().getDisplayValues();
+  const headers = legacyRows[0].map(h => String(h || '').trim());
+  const cCarry = findHeaderCol_(headers, ['次回持越', '持越', '持ち越し']);
+
+  if (cCarry === -1) {
+    const addRes = ui.alert(
+      '「次回持越」列がありません',
+      `「${SHEETS.LEGACY}」に「次回持越」チェックボックス列が見つかりませんでした。\n今すぐ右端に「次回持越」列を追加しますか？`,
+      ui.ButtonSet.YES_NO
+    );
+    if (addRes === ui.Button.YES) {
+      ensureLegacyCarryoverColumn_(legacySheet);
+      ui.alert('追加完了', `「${SHEETS.LEGACY}」の右端に「次回持越」列とチェックボックスを追加しました。\n持ち越したい曲にチェックを入れてから、もう一度実行してください。`, ui.ButtonSet.OK);
+    }
+    return;
+  }
+
+  const cTitle = findHeaderCol_(headers, ['曲名', '正式曲名']);
+  if (cTitle === -1) {
+    ui.alert('エラー', `「${SHEETS.LEGACY}」に「曲名」列が見つかりません。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const cCompArr = findHeaderCol_(headers, ['作曲者/編曲者', '作編曲者', '作曲/編曲']);
+  const cComp = findHeaderCol_(headers, ['作曲者', '作曲']);
+  const cArr = findHeaderCol_(headers, ['編曲者', '編曲']);
+  const cGenre = findHeaderCol_(headers, ['ジャンル', 'カテゴリ']);
+  const cPub = findHeaderCol_(headers, ['出版社']);
+  const cSales = findHeaderCol_(headers, ['購入/レンタル', '区分', '販売形態']);
+  const cPrice = findHeaderCol_(headers, ['概算費用', '費用', '価格', '金額']);
+  const cGrade = findHeaderCol_(headers, ['グレード', '難易度']);
+  const cDur = findHeaderCol_(headers, ['演奏時間', '時間']);
+  const cForm = findHeaderCol_(headers, ['楽器編成', '編成']);
+  const cYt = findHeaderCol_(headers, ['YouTube URL', 'YouTube', '音源URL', '参考音源URL']);
+  const cUrl = findHeaderCol_(headers, ['楽譜サイトURL', '出版社URL', '楽譜URL', 'URL']);
+  const cRemarks = findHeaderCol_(headers, ['備考', 'メモ', 'コメント']);
+  const cOrigin = findHeaderCol_(headers, ['元募集回次', '募集回次ID', '募集回次']);
+  const cVotes = findHeaderCol_(headers, ['前回投票数', '得票数', '投票希望数', '投票数']);
+
+  const settings = getPublicSettings_();
+  const subRows = subSheet.getLastRow() > 1 ? subSheet.getDataRange().getDisplayValues().slice(1) : [];
+  const currentNorms = new Set();
+  const currentSongIds = new Set();
+  subRows.forEach(r => {
+    if (String(r[1] || '').trim() === settings.roundId && String(r[3] || '').trim() === '有効') {
+      if (r[12]) currentSongIds.add(String(r[12]).trim());
+      if (r[13]) currentNorms.add(normalizeText_(r[13]));
+    }
+  });
+
+  const validSalesTypes = ['購入', 'レンタル', '所蔵（既存）', '個人所有', '不明・要確認'];
+  const validCategories = PART1_CATEGORIES.concat(PART2_CATEGORIES);
+  const getVal = (row, idx) => (idx >= 0 ? String(row[idx] || '').trim() : '');
+
+  const candidates = [];
+  const seenBatchNorms = new Set();
+  let skippedDup = 0;
+  let skippedEmptyTitle = 0;
+
+  for (let i = 1; i < legacyRows.length; i++) {
+    const r = legacyRows[i];
+    if (String(r[cCarry] || '').trim().toUpperCase() !== 'TRUE') continue;
+
+    const title = getVal(r, cTitle);
+    if (!title) { skippedEmptyTitle++; continue; }
+
+    const normTitle = normalizeText_(title);
+    if (currentNorms.has(normTitle) || seenBatchNorms.has(normTitle)) {
+      skippedDup++;
+      continue;
+    }
+    seenBatchNorms.add(normTitle);
+
+    let composer = getVal(r, cCompArr);
+    if (!composer) {
+      const comp = getVal(r, cComp);
+      const arr = getVal(r, cArr);
+      composer = arr ? (comp ? `${comp} / 編曲: ${arr}` : `編曲: ${arr}`) : comp;
+    }
+
+    const rawCat = getVal(r, cGenre);
+    const category = rawCat === '映画音楽' ? '映画・ミュージカル音楽' : rawCat;
+    const rawSales = getVal(r, cSales);
+    const salesType = validSalesTypes.includes(rawSales) ? rawSales : '';
+    const rawPriceStr = getVal(r, cPrice).replace(/[^\d]/g, '');
+
+    const rawVotes = getVal(r, cVotes);
+    const prevVotes = /^\d+$/.test(rawVotes) ? `${rawVotes}票` : rawVotes;
+
+    candidates.push({
+      rowIndex: i + 1,
+      title,
+      normTitle,
+      composer,
+      category,
+      publisher: getVal(r, cPub),
+      salesType,
+      estimatedPrice: rawPriceStr !== '' ? Number(rawPriceStr) : null,
+      grade: getVal(r, cGrade),
+      duration: formatDuration_(getVal(r, cDur)),
+      formation: getVal(r, cForm),
+      youtubeUrl: getVal(r, cYt),
+      publisherUrl: getVal(r, cUrl),
+      remarks: getVal(r, cRemarks),
+      originRound: getVal(r, cOrigin) || SHEETS.LEGACY,
+      prevVotes
+    });
+  }
+
+  if (candidates.length === 0) {
+    let msg = `「${SHEETS.LEGACY}」で今回の募集回次（${settings.roundId}）へ持ち越せる曲が見つかりませんでした。`;
+    if (skippedDup > 0) msg += `\n・すでに今回分へ登録済み（または重複チェック）：${skippedDup}曲`;
+    if (skippedEmptyTitle > 0) msg += `\n・曲名が空欄のため除外：${skippedEmptyTitle}曲`;
+    ui.alert('お知らせ', msg, ui.ButtonSet.OK);
+    return;
+  }
+
+  const confirm = ui.alert(
+    `${SHEETS.LEGACY}からの持越し確認`,
+    `「${SHEETS.LEGACY}」でチェックされた ${candidates.length} 曲を、今回の募集回次（${settings.roundId}）へ持ち越します。\n（※持越し分は団員の個人上限枠を消費しません）\n\n不足項目（出版社・区分・費用・編成等）は Songs マスター・所蔵楽譜・楽譜サイトURLから自動補完を試みます。\nよろしいですか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const freshSubRows = subSheet.getLastRow() > 1 ? subSheet.getDataRange().getDisplayValues().slice(1) : [];
+    const freshNorms = new Set();
+    const freshSongIds = new Set();
+    freshSubRows.forEach(r => {
+      if (String(r[1] || '').trim() === settings.roundId && String(r[3] || '').trim() === '有効') {
+        if (r[12]) freshSongIds.add(String(r[12]).trim());
+        if (r[13]) freshNorms.add(normalizeText_(r[13]));
+      }
+    });
+
+    const songRows = songsSheet.getLastRow() > 1 ? songsSheet.getDataRange().getDisplayValues() : [SONG_HEADERS];
+    const songRowByNorm = {};
+    for (let i = 1; i < songRows.length; i++) {
+      const nt = String(songRows[i][2] || '').trim() || normalizeText_(songRows[i][1] || '');
+      if (nt && songRowByNorm[nt] === undefined) songRowByNorm[nt] = i;
+    }
+    let nextSongNum = getNextSongNumber_(songRows);
+
+    const ownedList = getOwnedScores_();
+    const recent = getRecentHistoryMap_(settings.excludeRecentN);
+    const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
+
+    const newSubRows = [];
+    const newSongRows = [];
+    const processedCandidates = [];
+
+    let ownedMatchedCount = 0;
+    let scrapeSuccessCount = 0;
+    let scrapeFailCount = 0;
+    let unknownSalesCount = 0;
+    let missingCategoryCount = 0;
+    let skippedDupBySongId = 0;
+
+    candidates.forEach(c => {
+      if (freshNorms.has(c.normTitle)) {
+        skippedDupBySongId++;
+        return;
+      }
+
+      const existIdx = songRowByNorm[c.normTitle] !== undefined ? songRowByNorm[c.normTitle] : -1;
+      const sr = existIdx !== -1 ? songRows[existIdx] : null;
+      const existingSongId = sr ? String(sr[0] || '').trim() : '';
+      if (existingSongId && freshSongIds.has(existingSongId)) {
+        skippedDupBySongId++;
+        return;
+      }
+
+      let composer = c.composer;
+      let category = c.category;
+      let publisher = c.publisher;
+      let salesType = c.salesType;
+      let estimatedPrice = c.estimatedPrice;
+      let grade = c.grade;
+      let duration = c.duration;
+      let formation = c.formation;
+      let youtubeUrl = c.youtubeUrl;
+      let publisherUrl = c.publisherUrl;
+      let remarks = c.remarks;
+
+      // 1) Songs マスターから空欄を補完
+      if (sr) {
+        if (!composer) composer = String(sr[3] || '').trim();
+        if (!category) {
+          const sCat = String(sr[4] || '').trim();
+          category = sCat === '映画音楽' ? '映画・ミュージカル音楽' : sCat;
+        }
+        if (!publisher) publisher = String(sr[5] || '').trim();
+        const sSales = String(sr[6] || '').trim();
+        if (!salesType && validSalesTypes.includes(sSales)) salesType = sSales;
+        const sPriceRaw = String(sr[7] || '').replace(/[^\d]/g, '');
+        if ((estimatedPrice === null || estimatedPrice === 0) && sPriceRaw !== '' && Number(sPriceRaw) > 0) {
+          estimatedPrice = Number(sPriceRaw);
+        }
+        if (!grade) grade = String(sr[8] || '').trim();
+        if (!duration) duration = formatDuration_(sr[9] || '');
+        if (!formation) formation = String(sr[10] || '').trim();
+        if (!youtubeUrl) youtubeUrl = String(sr[11] || '').trim();
+        if (!publisherUrl) publisherUrl = String(sr[12] || '').trim();
+      }
+
+      // 2) 所蔵楽譜と照合して補完
+      const owned = ownedList.find(o => (o.normJa && o.normJa === c.normTitle) || (o.normEn && o.normEn === c.normTitle));
+      if (owned) {
+        ownedMatchedCount++;
+        if (!salesType || salesType === '不明・要確認') {
+          salesType = '所蔵（既存）';
+          estimatedPrice = 0;
+        }
+        if (!composer && owned.composer) composer = owned.composer;
+        if (!publisher && owned.publisher) publisher = owned.publisher;
+        if (!category && owned.category) category = owned.category;
+        if (!grade && owned.grade) grade = owned.grade;
+        if (!duration && owned.duration) duration = owned.duration;
+        if (owned.no) {
+          const tag = `【所蔵NO.${owned.no}】`;
+          if (!remarks.includes(tag)) {
+            remarks = [tag, owned.remarks || '', remarks].filter(Boolean).join(' ').trim();
+          }
+        }
+      }
+
+      // 3) 楽譜サイトURLがあり不足項目がある場合はスクレイピングで補完を試行
+      const keepZero = (salesType === '所蔵（既存）' || salesType === '個人所有');
+      const needsScrape = isScrapableUrl_(publisherUrl) && (
+        !composer ||
+        !publisher ||
+        !salesType ||
+        salesType === '不明・要確認' ||
+        (!keepZero && (estimatedPrice === null || estimatedPrice === 0)) ||
+        !grade ||
+        !duration ||
+        !formation ||
+        !youtubeUrl
+      );
+
+      if (needsScrape) {
+        try {
+          const scraped = handleScrape_(publisherUrl);
+          if (scraped && scraped.success && scraped.data) {
+            const d = scraped.data;
+            scrapeSuccessCount++;
+            if (!composer) {
+              let scComp = d.composer || '';
+              if (d.arranger) scComp += (scComp ? ` / 編曲: ${d.arranger}` : `編曲: ${d.arranger}`);
+              composer = scComp;
+            }
+            if (!publisher && d.publisher) publisher = d.publisher;
+            if (!keepZero && (!salesType || salesType === '不明・要確認')) {
+              salesType = validSalesTypes.includes(d.salesType) ? d.salesType : '購入';
+            }
+            const scPrice = Number(String(d.estimatedPrice || '').replace(/[^\d]/g, '')) || 0;
+            if (!keepZero && (estimatedPrice === null || estimatedPrice === 0) && scPrice > 0) {
+              estimatedPrice = scPrice;
+            }
+            if (!grade && d.grade) grade = d.grade;
+            if (!duration && d.duration) duration = formatDuration_(d.duration);
+            if (!formation && d.formation) formation = d.formation;
+            if (!youtubeUrl && d.youtubeUrl) youtubeUrl = d.youtubeUrl;
+          } else {
+            scrapeFailCount++;
+          }
+        } catch (e) {
+          console.error(`${SHEETS.LEGACY}持越しスクレイピング失敗:`, publisherUrl, e);
+          scrapeFailCount++;
+        }
+      }
+
+      // 4) 最終フォールバック
+      if (!validSalesTypes.includes(salesType)) {
+        salesType = '不明・要確認';
+      }
+      if (salesType === '不明・要確認') unknownSalesCount++;
+      const finalPrice = (salesType === '所蔵（既存）' || salesType === '個人所有') ? 0 : (estimatedPrice || 0);
+      if (!validCategories.includes(category)) missingCategoryCount++;
+      const partGroup = PART1_CATEGORIES.includes(category) ? '第1部系' : (category ? '第2部系' : '');
+
+      // 5) Songs マスターへ安全同期（既存曲は空欄のみ補完、未登録曲は新規追加）
+      let songId = '';
+      if (sr) {
+        songId = existingSongId || ('S' + String(nextSongNum++).padStart(4, '0'));
+        if (!existingSongId) {
+          songsSheet.getRange(existIdx + 1, 1).setValue(songId);
+          sr[0] = songId;
+        }
+        const fillBlank = (colIdx, val) => {
+          if (!String(sr[colIdx] || '').trim() && val !== '' && val !== undefined && val !== null) {
+            songsSheet.getRange(existIdx + 1, colIdx + 1).setValue(val);
+            sr[colIdx] = String(val);
+          }
+        };
+        fillBlank(3, composer);
+        fillBlank(4, category);
+        fillBlank(5, publisher);
+        if (salesType === '所蔵（既存）' || (!String(sr[6] || '').trim() && salesType !== '個人所有' && salesType !== '不明・要確認')) {
+          fillBlank(6, salesType);
+        }
+        const curPrice = Number(String(sr[7] || '').replace(/[^\d]/g, '')) || 0;
+        if (curPrice === 0 && finalPrice > 0 && salesType !== '個人所有') {
+          songsSheet.getRange(existIdx + 1, 8).setValue(finalPrice).setNumberFormat('#,##0');
+          sr[7] = String(finalPrice);
+        }
+        fillBlank(8, grade);
+        if (!String(sr[9] || '').trim() && duration) {
+          songsSheet.getRange(existIdx + 1, 10).setValue(duration).setNumberFormat('[h]:mm:ss');
+          sr[9] = duration;
+        }
+        fillBlank(10, formation);
+        fillBlank(11, youtubeUrl);
+        fillBlank(12, publisherUrl);
+        songsSheet.getRange(existIdx + 1, 14, 1, 2).setValues([[settings.roundName, nowStr]]);
+      } else {
+        songId = 'S' + String(nextSongNum++).padStart(4, '0');
+        songRowByNorm[c.normTitle] = -1;
+        newSongRows.push([
+          songId, c.title, c.normTitle, composer, category,
+          publisher,
+          (salesType === '個人所有' || salesType === '不明・要確認') ? '' : salesType,
+          (salesType === '個人所有' || salesType === '不明・要確認') ? '' : finalPrice,
+          grade, duration, formation, youtubeUrl, publisherUrl,
+          settings.roundName, nowStr
+        ]);
+      }
+
+      const recentLabel = findRecentLabel_(recent, songId, c.title);
+      const newSubId = 'SUB-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+
+      newSubRows.push([
+        newSubId, settings.roundId, nowStr, '有効', '前回持越し',
+        c.originRound, 1, c.prevVotes, '前回持越し',
+        '', '', '',
+        songId, c.title, composer, category, partGroup,
+        publisher, salesType, finalPrice, grade, duration,
+        formation, youtubeUrl, publisherUrl, remarks,
+        recentLabel ? `要確認(${recentLabel})` : ''
+      ]);
+      freshNorms.add(c.normTitle);
+      freshSongIds.add(songId);
+      processedCandidates.push(c);
+    });
+
+    if (newSubRows.length === 0) {
+      ui.alert('お知らせ', `持ち越せる新規対象曲がありませんでした。（重複スキップ：${skippedDup + skippedDupBySongId}曲）`, ui.ButtonSet.OK);
+      return;
+    }
+
+    const startRow = subSheet.getLastRow() + 1;
+    subSheet.getRange(startRow, 1, newSubRows.length, 27).setValues(newSubRows);
+    subSheet.getRange(startRow, 2, newSubRows.length, 1).setNumberFormat('@');
+    subSheet.getRange(startRow, 20, newSubRows.length, 1).setNumberFormat('#,##0');
+    subSheet.getRange(startRow, 22, newSubRows.length, 1).setNumberFormat('[h]:mm:ss');
+    subSheet.getRange(startRow, 30, newSubRows.length, 1).insertCheckboxes();
+
+    if (newSongRows.length > 0) {
+      const sgStartRow = songsSheet.getLastRow() + 1;
+      songsSheet.getRange(sgStartRow, 1, newSongRows.length, SONG_HEADERS.length).setValues(newSongRows);
+      songsSheet.getRange(sgStartRow, 8, newSongRows.length, 1).setNumberFormat('#,##0');
+      songsSheet.getRange(sgStartRow, 10, newSongRows.length, 1).setNumberFormat('[h]:mm:ss');
+    }
+
+    processedCandidates.forEach(c => legacySheet.getRange(c.rowIndex, cCarry + 1).setValue(false));
+    clearAllCaches_();
+
+    const summary = [`「${SHEETS.LEGACY}」から ${newSubRows.length} 曲を ${settings.roundId} へ持ち越しました！`];
+    if (ownedMatchedCount > 0) summary.push(`・所蔵楽譜と一致（自動補完）：${ownedMatchedCount}曲`);
+    if (scrapeSuccessCount > 0) summary.push(`・楽譜サイトURLから自動取得成功：${scrapeSuccessCount}曲`);
+    if (scrapeFailCount > 0) summary.push(`・楽譜サイトURLの自動取得に失敗：${scrapeFailCount}曲`);
+    if (skippedDup + skippedDupBySongId > 0) summary.push(`・今回分へ登録済みのためスキップ：${skippedDup + skippedDupBySongId}曲`);
+    if (unknownSalesCount > 0 || missingCategoryCount > 0) {
+      summary.push('');
+      if (unknownSalesCount > 0) summary.push(`⚠️ 区分が「不明・要確認」の曲が ${unknownSalesCount} 曲あります。必要に応じて Submissions シートで補完してください。`);
+      if (missingCategoryCount > 0) summary.push(`⚠️ ジャンルが未設定または6種以外の曲が ${missingCategoryCount} 曲あります（一覧表示のため Submissions で設定してください）。`);
+    }
+    ui.alert('完了', summary.join('\n'), ui.ButtonSet.OK);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================
+// 公式サイトから History シートへ定期演奏会履歴を取り込み
+// ==========================================
+function toHalfWidthDigits_(str) {
+  return String(str || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+}
+
+function extractNextHistoryPageUrl_(html) {
+  const m = String(html || '').match(/<div[^>]*class="[^"]*pager-links[^"]*"[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>(?:<[^>]+>)*\s*次へ/i);
+  return m ? decodeHtmlEntities_(m[1]).trim() : '';
+}
+
+function parseHistorySongLine_(rawLine) {
+  let s = String(rawLine || '').trim();
+  s = s.replace(/^[・･•]\s*/, '').trim();
+  if (!s) return null;
+
+  s = s.replace(/[\s　]*feat\.[\s\S]*$/i, '').trim();
+  s = s.replace(/[\s　]*[(（]\s*日本初演曲\s*[)）]\s*$/, '').trim();
+  s = s.replace(/([)）])一\s*$/, '$1').trim();
+
+  let title = s;
+  let composer = '';
+  const compMatch = s.match(/[(（]\s*(?:作曲|編曲)[\s\S]*$/);
+  if (compMatch) {
+    title = s.slice(0, compMatch.index).trim();
+    composer = compMatch[0].trim();
+    composer = composer.replace(/^[(（]\s*/, '').replace(/\s*[)）]$/, '').trim();
+    const openCnt = (composer.match(/[(（]/g) || []).length;
+    const closeCnt = (composer.match(/[)）]/g) || []).length;
+    if (closeCnt < openCnt) {
+      composer = composer + '）'.repeat(openCnt - closeCnt);
+    }
+    composer = composer.replace(/[\s　]+/g, ' ').trim();
+  }
+
+  title = title.replace(/[\s　]*[／/]\s*$/, '').replace(/[\s　]+/g, ' ').trim();
+  if (!title) return null;
+
+  return { title, composer };
+}
+
+function parseConcertHistoryHtml_(html) {
+  let body = String(html || '');
+  const mainMatch = body.match(/<div[^>]*class="[^"]*entry-content[^"]*"[^>]*>([\s\S]*?)(?:<div[^>]*class="[^"]*pager-links|<footer|<\/article>|$)/i);
+  if (mainMatch) body = mainMatch[1];
+
+  body = body.replace(/<div[^>]*class="[^"]*su-posts[\s\S]*$/i, '');
+  body = body.replace(/<div[^>]*class="[^"]*is-style-info-box[\s\S]*?<\/div>/gi, '');
+  body = body.replace(/<figure[\s\S]*?<\/figure>/gi, '');
+  body = body.replace(/<iframe[\s\S]*?<\/iframe>/gi, '');
+  body = body.replace(/<!--[\s\S]*?-->/g, '');
+
+  const h3Regex = /<h3[^>]*>([\s\S]*?)<\/h3>/gi;
+  const headings = [];
+  let m;
+  while ((m = h3Regex.exec(body)) !== null) {
+    headings.push({
+      text: decodeHtmlEntities_(m[1].replace(/<[^>]+>/g, '')).replace(/[\s　]+/g, ' ').trim(),
+      start: m.index,
+      end: h3Regex.lastIndex
+    });
+  }
+
+  const records = [];
+
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    const noMatch = toHalfWidthDigits_(h.text).match(/第\s*(\d+)\s*回\s*定期演奏会/);
+    if (!noMatch) continue; // 定期演奏会以外（上期収録会など）は対象外
+
+    const concertNo = parseInt(noMatch[1], 10);
+    const concertName = `第${concertNo}回定期演奏会`;
+    const blockEnd = i + 1 < headings.length ? headings[i + 1].start : body.length;
+    const blockHtml = body.slice(h.end, blockEnd);
+
+    const textWithLines = decodeHtmlEntities_(
+      blockHtml
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|li|h[1-6])>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+    );
+    const rawLines = textWithLines.split('\n').map(l => l.replace(/\r/g, '').trim()).filter(Boolean);
+
+    let yearMonth = '';
+    for (let li = 0; li < rawLines.length; li++) {
+      const dm = toHalfWidthDigits_(rawLines[li]).match(/([12]\d{3})\s*年\s*(\d{1,2})\s*月/);
+      if (dm) {
+        yearMonth = `${dm[1]}/${String(parseInt(dm[2], 10)).padStart(2, '0')}`;
+        break;
+      }
+    }
+
+    let currentSection = '';
+    const sectionLines = [];
+
+    for (let li = 0; li < rawLines.length; li++) {
+      const line = rawLines[li];
+      const normLine = toHalfWidthDigits_(line).normalize('NFKC').trim();
+
+      const secMatch = normLine.match(/^第\s*([一二三1-3])\s*部(?:\s|$)/);
+      if (secMatch) {
+        const numMap = { '一': '1', '二': '2', '三': '3', '1': '1', '2': '2', '3': '3' };
+        currentSection = `第${numMap[secMatch[1]]}部`;
+        continue;
+      }
+      if (/^(?:bonus|アンコール|encore)\b/i.test(normLine)) {
+        currentSection = 'SKIP';
+        continue;
+      }
+      if (currentSection !== '第1部' && currentSection !== '第2部' && currentSection !== '第3部') {
+        continue;
+      }
+
+      if (/^[・･•]/.test(line)) {
+        sectionLines.push({ section: currentSection, line });
+      } else if (sectionLines.length > 0 && sectionLines[sectionLines.length - 1].section === currentSection) {
+        const prev = sectionLines[sectionLines.length - 1].line;
+        const openCnt = (prev.match(/[(（]/g) || []).length;
+        const closeCnt = (prev.match(/[)）]/g) || []).length;
+        if (openCnt > closeCnt || /^[(（]/.test(line) || /(?:作曲|編曲)/.test(line)) {
+          sectionLines[sectionLines.length - 1].line = prev + ' ' + line;
+        }
+      }
+    }
+
+    sectionLines.forEach(item => {
+      const parsed = parseHistorySongLine_(item.line);
+      if (!parsed) return;
+      records.push({
+        concertNo,
+        concertName,
+        yearMonth,
+        section: item.section,
+        title: parsed.title,
+        composer: parsed.composer
+      });
+    });
+  }
+
+  return records;
+}
+
+function importHistoryFromWebsite() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const hiSheet = ss.getSheetByName(SHEETS.HISTORY);
+  const songsSheet = ss.getSheetByName(SHEETS.SONGS);
+
+  if (!hiSheet) {
+    ui.alert('エラー', '「History」シートが見つかりません。先に初期セットアップを実行してください。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const rawSettings = getSettingsRaw_();
+  const startUrl = rawSettings.history_source_url || DEFAULT_CONCERT_HISTORY_URL;
+
+  const confirm = ui.alert(
+    '公式サイトからHistoryを取り込み',
+    `轟音楽団の公式サイトから定期演奏会（第1部〜第3部）の演奏曲を取得し、未登録の曲だけを History シートへ追記します。\n\n対象URL:\n${startUrl}\n\nよろしいですか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const visited = new Set();
+  const allRecords = [];
+  let url = startUrl;
+  let pageCount = 0;
+
+  try {
+    while (url && !visited.has(url) && pageCount < 10) {
+      visited.add(url);
+      pageCount++;
+      const html = fetchHtml_(url);
+      const recs = parseConcertHistoryHtml_(html);
+      recs.forEach(r => allRecords.push(r));
+      url = extractNextHistoryPageUrl_(html);
+    }
+  } catch (e) {
+    ui.alert('エラー', '公式サイトの取得に失敗しました。\n' + (e.message || String(e)), ui.ButtonSet.OK);
+    return;
+  }
+
+  if (allRecords.length === 0) {
+    ui.alert('お知らせ', '公式サイトから取り込める演奏会データが見つかりませんでした。', ui.ButtonSet.OK);
+    return;
+  }
+
+  // Songs マスターから邦題・英題バリアント → songId マップを構築
+  const songIdByNorm = {};
+  if (songsSheet && songsSheet.getLastRow() > 1) {
+    const sRows = songsSheet.getDataRange().getDisplayValues().slice(1);
+    sRows.forEach(r => {
+      const sid = String(r[0] || '').trim();
+      if (!sid) return;
+      extractTitleVariants_(r[1] || '').forEach(nt => {
+        if (!songIdByNorm[nt]) songIdByNorm[nt] = sid;
+      });
+      const storedNorm = String(r[2] || '').trim();
+      if (storedNorm && !songIdByNorm[storedNorm]) songIdByNorm[storedNorm] = sid;
+    });
+  }
+
+  // 既存の History から重複判定セットを構築（演奏会No × 曲名バリアント）
+  const existingKeys = new Set();
+  if (hiSheet.getLastRow() > 1) {
+    const hiRows = hiSheet.getDataRange().getDisplayValues().slice(1);
+    hiRows.forEach(r => {
+      const no = Number(r[0]);
+      if (isNaN(no) || no <= 0) return;
+      extractTitleVariants_(r[5] || '').forEach(nt => {
+        existingKeys.add(`${no}\t${nt}`);
+      });
+    });
+  }
+
+  const toAdd = [];
+  let skippedDup = 0;
+  let linkedSongIdCount = 0;
+  const addedConcertNos = new Set();
+
+  allRecords.forEach(rec => {
+    const variants = extractTitleVariants_(rec.title);
+    const isDup = variants.some(nt => existingKeys.has(`${rec.concertNo}\t${nt}`));
+    if (isDup) {
+      skippedDup++;
+      return;
+    }
+
+    let songId = '';
+    for (let i = 0; i < variants.length; i++) {
+      if (songIdByNorm[variants[i]]) {
+        songId = songIdByNorm[variants[i]];
+        break;
+      }
+    }
+    if (songId) linkedSongIdCount++;
+
+    variants.forEach(nt => existingKeys.add(`${rec.concertNo}\t${nt}`));
+    addedConcertNos.add(rec.concertNo);
+
+    toAdd.push([
+      rec.concertNo,
+      rec.concertName,
+      rec.yearMonth,
+      rec.section,
+      songId,
+      rec.title,
+      rec.composer
+    ]);
+  });
+
+  if (toAdd.length > 0) {
+    const startRow = hiSheet.getLastRow() + 1;
+    hiSheet.getRange(startRow, 1, toAdd.length, HISTORY_HEADERS.length).setValues(toAdd);
+    hiSheet.getRange(startRow, 3, toAdd.length, 1).setNumberFormat('@');
+    clearAllCaches_();
+  }
+
+  const concertList = Array.from(addedConcertNos).sort((a, b) => b - a);
+  const msgLines = [
+    `公式サイト（全${pageCount}ページ）から ${allRecords.length} 曲を読み取りました。`,
+    `・History へ新規追記：${toAdd.length} 曲` + (concertList.length > 0 ? `（第${concertList[concertList.length - 1]}回〜第${concertList[0]}回）` : ''),
+    `・うち Songs マスターと楽曲ID紐付け：${linkedSongIdCount} 曲`,
+    `・すでに登録済みのためスキップ：${skippedDup} 曲`
+  ];
+  if (toAdd.length > 0) {
+    msgLines.push('', '※閲覧ページ・投稿フォームの直近演奏判定へ即時反映しました。Submissions の「過去6回該当」列も更新したい場合は「⚠️ 過去6回該当フラグを再計算」を実行してください。');
+  }
+
+  ui.alert('取り込み完了', msgLines.join('\n'), ui.ButtonSet.OK);
+}
+
+// ==========================================
+// 運用フロー・進捗ガイド（右サイドバー）
+// ==========================================
+const GUIDE_STATE_PROP_KEY = 'OPERATION_GUIDE_STATE_V1';
+
+function showOperationGuide() {
+  const html = HtmlService.createHtmlOutputFromFile('GuideSidebar')
+    .setTitle('📖 運用フロー・進捗ガイド');
+  SpreadsheetApp.getUi().showSidebar(html);
+}
+
+function getGuideState() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rawSettings = getSettingsRaw_();
+  const settings = getPublicSettings_();
+  const raw = PropertiesService.getDocumentProperties().getProperty(GUIDE_STATE_PROP_KEY);
+  let state = { checks: {}, memo: '', updatedAt: '' };
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') state = parsed;
+    } catch (e) {}
+  }
+  return {
+    roundId: settings.roundId,
+    roundName: settings.roundName,
+    legacySheetName: SHEETS.LEGACY,
+    hasLegacySheet: !!ss.getSheetByName(SHEETS.LEGACY),
+    manualDocUrl: rawSettings.manual_doc_url || DEFAULT_MANUAL_DOC_URL,
+    state
+  };
+}
+
+function saveGuideState(payload) {
+  const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MM/dd HH:mm');
+  const safeState = {
+    checks: (payload && payload.checks && typeof payload.checks === 'object') ? payload.checks : {},
+    memo: (payload && typeof payload.memo === 'string') ? payload.memo : '',
+    updatedAt: nowStr
+  };
+  PropertiesService.getDocumentProperties().setProperty(GUIDE_STATE_PROP_KEY, JSON.stringify(safeState));
+  return { ok: true, updatedAt: nowStr };
+}
+
+function resetGuideState() {
+  PropertiesService.getDocumentProperties().deleteProperty(GUIDE_STATE_PROP_KEY);
+  return { ok: true };
+}
+
+function activateGuideSheet(sheetName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(String(sheetName || ''));
+  if (sh) ss.setActiveSheet(sh);
+}
+
+// ==========================================
+// 過去6回該当フラグの再計算
+// ==========================================
+function recalcRecentHistoryFlags() {
+  const settings = getPublicSettings_();
+  const recent = getRecentHistoryMap_(settings.excludeRecentN);
+  const sub = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
+  if (!sub || sub.getLastRow() <= 1) return;
+
+  const rows = sub.getDataRange().getDisplayValues().slice(1);
+  const flags = rows.map(r => {
+    const label = findRecentLabel_(recent, String(r[12] || '').trim(), String(r[13] || ''));
+    return [label ? `要確認(${label})` : ''];
+  });
+  sub.getRange(2, 27, flags.length, 1).setValues(flags);
+  clearAllCaches_();
+  SpreadsheetApp.getUi().alert('完了', '過去6回該当フラグを再計算しました。', SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+// ==========================================
+// YouTube再生リスト自動作成
+// ==========================================
+function createPlaylistAll() { createYouTubePlaylist_('all'); }
+function createPlaylistPart1() { createYouTubePlaylist_('第1部系'); }
+function createPlaylistPart2() { createYouTubePlaylist_('第2部系'); }
+
+function createYouTubePlaylist_(targetGroup) {
+  const ui = SpreadsheetApp.getUi();
+  const settings = getPublicSettings_();
+  const label = targetGroup === 'all' ? 'すべて' : targetGroup;
+  const res = ui.prompt('YouTube再生リスト作成', `作成する再生リスト名を入力してください（対象：${label}）:`, ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const playlistTitle = res.getResponseText().trim() || `${settings.roundName} 選曲候補（${label}）`;
+
+  const listData = getPublicListData_();
+  const videoIds = [];
+  listData.items.forEach(it => {
+    if (targetGroup !== 'all' && it.partGroup !== targetGroup) return;
+    const vid = extractYouTubeId_(it.youtubeUrl);
+    if (vid && !videoIds.includes(vid)) videoIds.push(vid);
+  });
+
+  if (videoIds.length === 0) {
+    ui.alert('お知らせ', '該当する有効なYouTube URLが見つかりませんでした。', ui.ButtonSet.OK);
+    return;
+  }
+
+  try {
+    const pl = YouTube.Playlists.insert({
+      snippet: { title: playlistTitle, description: `${settings.roundName} 選曲投稿システムより自動生成` },
+      status: { privacyStatus: 'unlisted' }
+    }, 'snippet,status');
+    let ok = 0;
+    videoIds.forEach(vid => {
+      try {
+        YouTube.PlaylistItems.insert({ snippet: { playlistId: pl.id, resourceId: { kind: 'youtube#video', videoId: vid } } }, 'snippet');
+        ok++;
+      } catch (e) { console.error(e); }
+    });
+    const shareUrl = `https://www.youtube.com/playlist?list=${pl.id}`;
+    const sub = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
+    if (sub) sub.getRange('A1').setNote(`最新YouTube再生リスト(${label}):\n${shareUrl}`);
+
+    ui.alert('作成完了', `追加成功: ${ok} / ${videoIds.length} 本\n\n共有URL:\n${shareUrl}\n\n（※SubmissionsのA1セルのメモにも保存しました）`, ui.ButtonSet.OK);
+  } catch (e) {
+    ui.alert('エラー', 'YouTube再生リストの作成に失敗しました。\n' + e.toString(), ui.ButtonSet.OK);
+  }
+}
+
+// ==========================================
+// ヘルパー関数
+// ==========================================
+function normalizeText_(str) {
+  return String(str || '').normalize('NFKC').replace(/[\s\u3000]+/g, '').toLowerCase();
+}
+
+function hashPin_(normName, pin) {
+  const props = PropertiesService.getScriptProperties();
+  let salt = props.getProperty('PIN_SALT');
+  if (!salt) { salt = Utilities.getUuid(); props.setProperty('PIN_SALT', salt); }
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, `${salt}:${normName}:${pin}`, Utilities.Charset.UTF_8);
+  return bytes.map(b => ('0' + (b & 0xFF).toString(16)).slice(-2)).join('');
+}
+
+function getNextSongNumber_(songRows) {
+  let max = 0;
+  for (let i = 1; i < songRows.length; i++) {
+    const m = String(songRows[i][0] || '').match(/^S(\d+)$/);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return max + 1;
+}
+
+function formatDuration_(input) {
+  if (!input) return '';
+  let s = String(input).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  let h = 0, m = 0, sec = 0;
+  if (s.includes(':')) {
+    const parts = s.replace(/[^0-9:]/g, '').split(':');
+    if (parts.length >= 3) { h = parseInt(parts[0], 10) || 0; m = parseInt(parts[1], 10) || 0; sec = parseInt(parts[2], 10) || 0; }
+    else if (parts.length === 2) { m = parseInt(parts[0], 10) || 0; sec = parseInt(parts[1], 10) || 0; }
+  } else {
+    const mH = s.match(/([0-9]+)\s*時間/); if (mH) h = parseInt(mH[1], 10);
+    const mM = s.match(/([0-9]+)\s*分/); if (mM) m = parseInt(mM[1], 10);
+    const mS = s.match(/([0-9]+)\s*秒/); if (mS) sec = parseInt(mS[1], 10);
+    if (!mH && !mM && !mS) {
+      const mNum = s.match(/^[^0-9]*([0-9]+)[^0-9]*$/);
+      if (mNum) m = parseInt(mNum[1], 10);
+    }
+  }
+  if (sec >= 60) { m += Math.floor(sec / 60); sec %= 60; }
+  if (m >= 60) { h += Math.floor(m / 60); m %= 60; }
+  if (h === 0 && m === 0 && sec === 0) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
+function extractYouTubeId_(url) {
+  if (!url) return '';
+  const m = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})/);
+  return m ? m[1] : '';
+}
+
+function extractPrice_(str) {
+  if (!str) return '';
+  const cleaned = String(str).replace(/,/g, '').match(/(\d+)/);
+  return cleaned ? cleaned[1] : '';
+}
+
+function fetchHtml_(url, charset) {
+  const response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  const code = response.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error(`ページの取得に失敗しました (HTTP ${code}): ${url}`);
+  }
+  return charset ? response.getContentText(charset) : response.getContentText();
+}
+
+function decodeHtmlEntities_(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function extractInfo_(text, regex) {
+  const match = String(text || '').match(regex);
+  if (!match) return '';
+  return decodeHtmlEntities_((match[1] || match[0] || '').replace(/<[^>]+>/g, ''))
+    .replace(/[\s\t\n]+/g, ' ').trim();
+}
+
+function extractMultiline_(htmlChunk) {
+  if (!htmlChunk) return '';
+  return decodeHtmlEntities_(
+    String(htmlChunk)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:dt|dd|dl|tr|li|p)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+  ).split('\n').map(s => s.trim()).filter(Boolean).join('\n');
+}
+
+// ==========================================
+// 6出版社URLスクレイピング
+// ==========================================
+function handleScrape_(url) {
+  let info = null;
+  if (url.includes('fostermusic.jp')) info = scrapeFosterMusic_(url);
+  else if (url.includes('gakufu.co.jp') || url.includes('rocketmusic')) info = scrapeRocketMusic_(url);
+  else if (url.includes('winds-score.com')) info = scrapeWindsScore_(url);
+  else if (url.includes('brain-shop.net')) info = scrapeBrain_(url);
+  else if (url.includes('ymm.co.jp')) info = scrapeYamaha_(url);
+  else if (url.includes('cafua.shop') || url.includes('cafua')) info = scrapeCafua_(url);
+  else return { success: false, error: '未対応の出版社サイトです（ブレーン / フォスター / ロケット / ウィンズスコア / ヤマハ / CAFUA に対応）' };
+
+  const fields = ['title', 'composer', 'arranger', 'publisher', 'salesType', 'estimatedPrice', 'grade', 'duration', 'formation', 'youtubeUrl'];
+  fields.forEach(f => { info[f] = info[f] || ''; });
+  info.publisherUrl = url;
+  return { success: true, data: info };
+}
+
+function scrapeFosterMusic_(url) {
+  const html = fetchHtml_(url);
+  let ogTitle = extractInfo_(html, /<meta property="og:title" content="([^"]+)"/).replace(/\s*-\s*フォスターミュージック株式会社/g, '');
+  const parts = ogTitle.split('：').map(s => s.trim());
+  const title = (parts[0] || '').replace(/（[^）]+）/g, '').replace(/\[[^\]]+\]/g, '').trim();
+  const composerOg = parts[1] ? parts[1].replace(/\[[^\]]+\]/g, '').trim() : '';
+
+  const descMatch = html.match(/<div class="ec-productRole__description">([\s\S]*?)<\/div>/);
+  const desc = descMatch ? descMatch[1] : html;
+  const getProp = kw => {
+    const m = desc.match(new RegExp(`${kw}[：:]\\s*([\\s\\S]*?)(?:<br|<\\/dd|\\n|$)`));
+    return m ? decodeHtmlEntities_(m[1].replace(/<[^>]+>/g, '')).trim() : '';
+  };
+
+  const tab1Match = html.match(/<dt>出版社\s*\/\s*品番<\/dt><dd>([\s\S]*?)<\/dd>/);
+  const publisher = tab1Match
+    ? decodeHtmlEntities_(tab1Match[1].replace(/<[^>]+>/g, '')).split('/')[0].trim()
+    : (extractInfo_(desc, /<h5>([\s\S]*?)<\/h5>/).split('／')[0].trim() || 'フォスターミュージック');
+
+  const price = extractPrice_(extractInfo_(html, /class="ec-price__price"[^>]*>([\s\S]*?)<\/span>/));
+  const salesType = /レンタル/.test(ogTitle) ? 'レンタル' : '購入';
+  const instMatch = html.match(/<h4[^>]*>楽器編成<\/h4>[\s\S]*?<div class="dl_table">([\s\S]*?)<\/div>/);
+  const formation = instMatch ? extractMultiline_(instMatch[1]) : getProp('編成');
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  return {
+    title, composer: getProp('(?:作曲|作曲者)') || composerOg, arranger: getProp('(?:編曲|編曲者)'),
+    publisher, salesType, estimatedPrice: price,
+    grade: getProp('グレード'), duration: getProp('演奏時間'), formation,
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}
+
+function scrapeRocketMusic_(url) {
+  const html = fetchHtml_(url);
+  const rawTitle = extractInfo_(html, /<h1 class="ProductMeta__Title[^>]*>([^<]+)<\/h1>/) || extractInfo_(html, /<h1 class="product_title">([^<]+)<\/h1>/);
+  const instMatch = html.match(/<td>編成<\/td>\s*<td>([\s\S]*?)<\/td>/);
+  const formation = instMatch ? extractMultiline_(instMatch[1]) : (extractInfo_(html, /<td>編成概要<\/td>\s*<td>([\s\S]*?)<\/td>/) || '吹奏楽');
+  const publisher = extractInfo_(html, /<span>出版社<\/span>\s*<span>([^<]+)<\/span>/) || 'ロケットミュージック';
+  const priceMatch = html.match(/"price"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
+  const price = priceMatch ? String(Math.round(Number(priceMatch[1]))) : extractPrice_(extractInfo_(html, /ProductMeta__Price[^>]*>([^<]+)</));
+  const salesType = /レンタル/.test(rawTitle) ? 'レンタル' : '購入';
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  return {
+    title: rawTitle,
+    composer: extractInfo_(html, /<td>作曲者<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /(?:作曲|作曲者)[：|:]([^<]+)/),
+    arranger: extractInfo_(html, /<td>編曲者<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /(?:編曲|編曲者)[：|:]([^<]+)/),
+    publisher, salesType, estimatedPrice: price,
+    grade: extractInfo_(html, /<td>グレード<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<span>グレード<\/span>\s*<span>([^<]+)<\/span>/),
+    duration: extractInfo_(html, /<td>演奏時間<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<span>演奏時間<\/span>\s*<span>([^<]+)<\/span>/),
+    formation,
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}
+
+function scrapeWindsScore_(url) {
+  const html = fetchHtml_(url);
+  const title = extractInfo_(html, /<h1[^>]*product-single__title[^>]*>([\s\S]*?)<\/h1>/);
+  const publisher = extractInfo_(html, /<th>メーカー名<\/th>\s*<td>([\s\S]*?)<\/td>/) || 'ウィンズスコア';
+  const price = extractPrice_(extractInfo_(html, /data-product-price[^>]*>([\s\S]*?)<\/span>/));
+  const salesType = /レンタル/.test(title) ? 'レンタル' : '購入';
+  const instMatch = html.match(/編成表[\s\S]*?<div[^>]*class="collapsible-content__inner[^>]*>([\s\S]*?)<\/div>/);
+  const formation = instMatch ? extractMultiline_(instMatch[1]) : (extractInfo_(html, /<th>商品仕様<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<th>編成<\/th>\s*<td>([\s\S]*?)<\/td>/) || '吹奏楽');
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  return {
+    title,
+    composer: extractInfo_(html, /<th>作曲<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /(?:作曲者|作曲)[：|:](.*?)(?=<br|編曲|年|グレード)/),
+    arranger: extractInfo_(html, /<th>編曲<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /(?:編曲者|編曲)[：|:](.*?)(?=<br|グレード|演奏時間)/),
+    publisher, salesType, estimatedPrice: price,
+    grade: (extractInfo_(html, /<th>難易度<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<th>グレード<\/th>\s*<td>([\s\S]*?)<\/td>/)).replace('グレード', '').trim(),
+    duration: extractInfo_(html, /<th>演奏時間<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /演奏時間[：|:](.*?)(?=<br|キー)/),
+    formation,
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}
+
+function scrapeBrain_(url) {
+  const html = fetchHtml_(url).replace(/<!--[\s\S]*?-->/g, '');
+  const titleMatch = html.match(/<h1 class="h1 block-goods-name--text[^>]*>([\s\S]*?)<\/h1>/);
+  const rawTitle = titleMatch ? decodeHtmlEntities_(titleMatch[1].replace(/<[^>]+>/g, '')).trim() : '';
+  const title = rawTitle.replace(/【[^】]+】/g, '').split('／')[0].trim();
+  const price = extractPrice_(extractInfo_(html, /class="block-goods-price--price[^>]*>([\s\S]*?)<span/));
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  // 1) 詳細情報を新形式 → 旧形式の順で独立判定
+  let composer = '', arranger = '', publisher = '', formRaw = '', grade = '', duration = '', detailFormation = '';
+  const newDetail = html.match(/<h2 class="h__itemtitle[^>]*>楽曲詳細情報<\/h2>[\s\S]*?<dl class="dl__item">([\s\S]*?)<\/dl>/);
+  if (newDetail) {
+    const db = newDetail[1];
+    composer = extractInfo_(db, /<dt>作曲者?<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    arranger = extractInfo_(db, /<dt>編曲者?<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    duration = extractInfo_(db, /<dt>演奏時間<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    grade = extractInfo_(db, /<dt>グレード<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    detailFormation = extractInfo_(db, /<dt>編成<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    publisher = extractInfo_(db, /<dt>出版社<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+    formRaw = extractInfo_(db, /<dt>販売形態<\/dt>[\s\S]*?<dd>([\s\S]*?)<\/dd>/);
+  } else {
+    const oldDetail = html.match(/ensou_title[^>]*>♪詳細情報♪<\/div>(?:<\/h3>)?[\s\S]*?<div class="main">([\s\S]*?)<\/div>/);
+    if (oldDetail) {
+      const db = oldDetail[1];
+      composer = extractInfo_(db, /作曲者?：([^<\n]+)/);
+      arranger = extractInfo_(db, /編曲者?：([^<\n]+)/);
+      duration = extractInfo_(db, /演奏時間：([^<\n]+)/).replace('(約)', '').trim();
+      grade = extractInfo_(db, /グレード：([^<\n]+)/);
+      detailFormation = extractInfo_(db, /編成：([^<\n]+)/);
+      publisher = extractInfo_(db, /出版社：([^<\n]+)/);
+      formRaw = extractInfo_(db, /販売形態：([^<\n]+)/);
+    }
+  }
+
+  if (!publisher) {
+    publisher = extractInfo_(html, /id="spec_attr1">([^<]+)</) || 'ブレーン';
+  }
+
+  // 2) 楽器編成を新形式(<section>) → 旧形式(▼楽器編成▼, h3有無どちらも対応) → 詳細欄 の順で取得
+  let formation = '';
+  const newInst = html.match(/<h2 class="h__itemtitle[^>]*>楽器編成<\/h2>([\s\S]*?)<\/section>/);
+  const oldInst = html.match(/ensou_title[^>]*>▼楽器編成▼<\/div>(?:<\/h3>)?[\s\S]*?<div class="main">([\s\S]*?)<\/div>/);
+  if (newInst) {
+    formation = extractMultiline_(newInst[1]);
+  } else if (oldInst) {
+    formation = extractMultiline_(oldInst[1]);
+  } else {
+    formation = detailFormation;
+  }
+
+  return {
+    title,
+    composer,
+    arranger,
+    publisher,
+    salesType: /レンタル/.test(formRaw + rawTitle) ? 'レンタル' : '購入',
+    estimatedPrice: price,
+    grade,
+    duration,
+    formation,
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}
+
+function scrapeYamaha_(url) {
+  const html = fetchHtml_(url, 'UTF-8');
+  const title = extractInfo_(html, /<meta property="og:title" content="【?([^"]+?)】?"\s*\/?>/) || extractInfo_(html, /<h1>([\s\S]*?)<\/h1>/);
+  const descMatch = html.match(/<span itemprop="description">([\s\S]*?)<\/span>/);
+  const desc = descMatch ? descMatch[1] : '';
+  const trackMatch = html.match(/<div class="track_table">([\s\S]*?)<\/table>/);
+  const track = trackMatch ? trackMatch[1] : '';
+  const fm = desc.match(/【(?:楽器)?編成】<br>([\s\S]*?)(?:<br>\s*<br>|<br>\s*※|<\/p>)/);
+  const price = extractPrice_(extractInfo_(html, /<meta name="twitter:data1" content="([^"]+)"/));
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  return {
+    title,
+    composer: extractInfo_(track, /作曲[：:]\s*<a[^>]*>([^<]+)<\/a>/) || extractInfo_(track, /作曲[：:]\s*([^<]+)<br/) || extractInfo_(desc, /●?作曲[：:]\s*([^<]+)<br/),
+    arranger: extractInfo_(track, /編曲[：:]\s*<a[^>]*>([^<]+)<\/a>/) || extractInfo_(track, /編曲[：:]\s*([^<]+)<br/) || extractInfo_(desc, /●?編曲[：:]\s*([^<]+)<br/),
+    publisher: 'ヤマハミュージック',
+    salesType: /レンタル/.test(title) ? 'レンタル' : '購入',
+    estimatedPrice: price,
+    grade: extractInfo_(desc, /●?(?:難易度|グレード)\s*[：:]\s*([^<]+)<br/),
+    duration: extractInfo_(desc, /●?演奏時間\s*[：:]\s*(?:約)?([^<]+)<br/).replace('約', '').trim(),
+    formation: fm ? extractMultiline_(fm[1]) : '',
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}
+
+function scrapeCafua_(url) {
+  const html = fetchHtml_(url, 'EUC-JP');
+  let rawTitle = extractInfo_(html, /<div class="p-cart-form__name">([\s\S]*?)<\/div>/) || extractInfo_(html, /<div class="p-product-body__name">([\s\S]*?)<\/div>/);
+  const isRental = /レンタル/.test(rawTitle);
+  rawTitle = rawTitle.replace(/【[^】]+】/g, '').trim();
+  let title = rawTitle, composerOg = '';
+  if (rawTitle.includes('（')) {
+    const parts = rawTitle.split('（');
+    title = parts[0].trim();
+    composerOg = parts[1].replace('）', '').trim();
+  }
+  const descMatch = html.match(/<div class="p-short-description"[^>]*>([\s\S]*?)<\/div>/);
+  const descHtml = descMatch ? descMatch[1] : '';
+  const descText = extractInfo_(descHtml, /([\s\S]+)/);
+  const bodyMatch = html.match(/<div class="p-product-body__description">([\s\S]*?)<\/div>/);
+  const body = bodyMatch ? bodyMatch[1] : '';
+  let formation = '吹奏楽';
+  if (body.includes('【編成】')) {
+    const fm = body.match(/【編成】(?:<br\s*\/?>)+([\s\S]*?)(?:(?:<br\s*\/?>\s*){2,}|<div|<p)/);
+    if (fm) formation = extractMultiline_(fm[1]);
+  }
+  const price = extractPrice_(extractInfo_(html, /<meta property="product:price:amount" content="([^"]+)"/));
+  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+
+  return {
+    title,
+    composer: extractInfo_(descHtml, /([^<\n]+?)[\s　]*作曲/) || composerOg,
+    arranger: '',
+    publisher: 'CAFUAレコード',
+    salesType: isRental ? 'レンタル' : '購入',
+    estimatedPrice: price,
+    grade: extractInfo_(descText, /グレード[\s　]*([0-9.]+)/),
+    duration: extractInfo_(descText, /演奏時間[\s　]*(?:約)?([0-9:]+)/),
+    formation,
+    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+  };
+}

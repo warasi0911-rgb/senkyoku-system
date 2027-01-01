@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <base target="_top">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #1f2937;
+      background: #f3f4f6;
+    }
+    .header-card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .round-badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      color: #1d4ed8;
+      background: #dbeafe;
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+    .round-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #111827;
+      margin: 0 0 8px 0;
+    }
+    .progress-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #4b5563;
+      margin-bottom: 4px;
+    }
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: #e5e7eb;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #10b981;
+      transition: width 0.25s ease;
+    }
+    .save-status {
+      font-size: 10px;
+      color: #6b7280;
+      margin-top: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .manual-link {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+      padding: 6px 10px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffffff;
+      background: #2563eb;
+      border-radius: 6px;
+      text-decoration: none;
+    }
+    .manual-link:hover { background: #1d4ed8; }
+    .step-card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-left: 4px solid #3b82f6;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    .step-card.s2 { border-left-color: #06b6d4; }
+    .step-card.s3 { border-left-color: #f59e0b; }
+    .step-card.s4 { border-left-color: #10b981; }
+    .step-card.s5 { border-left-color: #8b5cf6; }
+    .step-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .step-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #111827;
+    }
+    .sheet-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .sheet-btn {
+      font-size: 10px;
+      font-weight: 600;
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 5px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .sheet-btn:hover { background: #dbeafe; }
+    .task-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .task-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      cursor: pointer;
+      padding: 4px 5px;
+      border-radius: 6px;
+      transition: background 0.15s;
+    }
+    .task-item:hover { background: #f9fafb; }
+    .task-item input[type="checkbox"] {
+      margin: 2px 0 0 0;
+      width: 14px;
+      height: 14px;
+      accent-color: #10b981;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .task-text {
+      flex: 1;
+      font-size: 11.5px;
+      color: #1f2937;
+    }
+    .task-item.done .task-text {
+      color: #9ca3af;
+      text-decoration: line-through;
+    }
+    .task-sub {
+      display: block;
+      font-size: 10.5px;
+      color: #6b7280;
+      text-decoration: none !important;
+      margin-top: 2px;
+    }
+    .menu-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      background: #f3f4f6;
+      border: 1px solid #d1d5db;
+      color: #374151;
+      padding: 0 4px;
+      border-radius: 4px;
+    }
+    .memo-card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .memo-card label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: #111827;
+    }
+    .memo-card textarea {
+      width: 100%;
+      min-height: 76px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      font-family: inherit;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      resize: vertical;
+    }
+    .memo-card textarea:focus {
+      outline: none;
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59,130,246,0.15);
+    }
+    .warn-card {
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+      color: #78350f;
+    }
+    .warn-card h4 {
+      margin: 0 0 5px 0;
+      font-size: 11.5px;
+      color: #92400e;
+    }
+    .warn-card ul {
+      margin: 0;
+      padding-left: 16px;
+    }
+    .warn-card li { margin-bottom: 3px; }
+    .footer-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .reset-btn {
+      font-size: 11px;
+      color: #dc2626;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
+      padding: 5px 9px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .reset-btn:hover { background: #fee2e2; }
+    .reload-btn {
+      font-size: 11px;
+      color: #374151;
+      background: #ffffff;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 5px 9px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .reload-btn:hover { background: #f3f4f6; }
+  </style>
+</head>
+<body>
+  <div class="header-card">
+    <div id="roundIdBadge" class="round-badge">round_id: 読み込み中...</div>
+    <h1 id="roundNameTitle" class="round-title">選曲システム 運用フロー</h1>
+    <div class="progress-row">
+      <span>進捗状況</span>
+      <strong id="progressText">0 / 12 完了</strong>
+    </div>
+    <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+    <div class="save-status">
+      <span id="saveStateText">スプレッドシートに共有保存</span>
+      <span id="updatedAtText"></span>
+    </div>
+    <a id="manualDocLink" class="manual-link" href="https://docs.google.com/document/d/1I6TBcn84OOdKoFoVI4ynKzisO0bXzeXJOIE3Dn-kBOw/edit" target="_blank" rel="noopener">📄 詳細マニュアル（Googleドキュメント）を開く</a>
+  </div>
+
+  <!-- STEP 1 -->
+  <div class="step-card s1">
+    <div class="step-header">
+      <span class="step-title">STEP 1｜募集開始の準備</span>
+    </div>
+    <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('Settings')">Settingsを開く</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
+      <button type="button" class="sheet-btn" id="legacySheetBtn" onclick="openLegacySheet()">旧候補シートを開く</button>
+    </div>
+    <div class="task-list">
+      <label class="task-item">
+        <input type="checkbox" data-step="s1_settings">
+        <span class="task-text">
+          Settings の募集設定を更新する
+          <span class="task-sub">B2(round_id)・round_name・期間・曲数上限・show_voting_link=FALSE</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s1_carryover">
+        <span class="task-text">
+          持越し曲があればチェックして実行する（任意）
+          <span class="task-sub">AD列等にチェック → <span class="menu-tag">🔁 チェックした曲を今回の募集へ持ち越す</span>（個人枠非消費）</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s1_open">
+        <span class="task-text">
+          キャッシュを更新し、公募フォームURLを団員へ共有する
+          <span class="task-sub"><span class="menu-tag">🔄 閲覧ページのキャッシュを更新</span> を実行</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <!-- STEP 2 -->
+  <div class="step-card s2">
+    <div class="step-header">
+      <span class="step-title">STEP 2｜募集期間中〜締切</span>
+    </div>
+    <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Settings')">Settingsを開く</button>
+    </div>
+    <div class="task-list">
+      <label class="task-item">
+        <input type="checkbox" data-step="s2_monitor">
+        <span class="task-text">
+          Submissions で投稿状況を確認する
+          <span class="task-sub">緊急停止は Settings の manual_closed を TRUE</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s2_playlist">
+        <span class="task-text">
+          締切後、過去6回再計算・YouTube再生リストを作成する（任意）
+          <span class="task-sub"><span class="menu-tag">⚠️ 過去6回該当フラグを再計算</span> / <span class="menu-tag">🎬 YouTube再生リスト作成</span></span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <!-- STEP 3 -->
+  <div class="step-card s3">
+    <div class="step-header">
+      <span class="step-title">STEP 3｜団員投票（関心度調査）・集計</span>
+    </div>
+    <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('Settings')">Settingsを開く</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
+    </div>
+    <div class="task-list">
+      <label class="task-item">
+        <input type="checkbox" data-step="s3_form">
+        <span class="task-text">
+          団員投票用Googleフォームを自動作成する
+          <span class="task-sub"><span class="menu-tag">📝 団員投票用Googleフォームを自動作成</span>（回答タブ＆URLを自動設定）</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s3_showlink">
+        <span class="task-text">
+          閲覧ページに投票ボタンを表示する（任意）
+          <span class="task-sub">Settings の show_voting_link を TRUE → キャッシュ更新</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s3_share">
+        <span class="task-text">
+          投票フォームURLを団員へ共有し、回答を集める
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s3_aggregate">
+        <span class="task-text">
+          投票締切後、集計結果を Submissions へ反映する
+          <span class="task-sub"><span class="menu-tag">📊 投票結果を集計してSubmissionsへ反映</span> → AB・AC列へ反映</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <!-- STEP 4 -->
+  <div class="step-card s4">
+    <div class="step-header">
+      <span class="step-title">STEP 4｜選考・楽譜係への引き継ぎ</span>
+    </div>
+    <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Handoff')">Handoffを開く</button>
+    </div>
+    <div class="task-list">
+      <label class="task-item">
+        <input type="checkbox" data-step="s4_review">
+        <span class="task-text">
+          Submissions の黄列（AB〜AI列）で採否・持越しを記入する
+          <span class="task-sub">AD:次回持越 / AF:採否・配置（第1部・第2部・アンコール・不採用・次点持越） / AG〜AI:確定区分・費用・メモ</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s4_handoff">
+        <span class="task-text">
+          Handoff タブの決定曲を確認し、楽譜係へ共有する
+          <span class="task-sub">AF列に採用配置を入れた曲が自動抽出されます</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <!-- STEP 5 -->
+  <div class="step-card s5">
+    <div class="step-header">
+      <span class="step-title">STEP 5｜演奏会終了後</span>
+    </div>
+    <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('History')">Historyを開く</button>
+    </div>
+    <div class="task-list">
+      <label class="task-item">
+        <input type="checkbox" data-step="s5_history">
+        <span class="task-text">
+          公式サイト更新後、History シートを取り込む
+          <span class="task-sub"><span class="menu-tag">🌐 公式サイトからHistoryを取り込む</span>（次回以降の過去6回判定に反映）</span>
+        </span>
+      </label>
+    </div>
+  </div>
+
+  <!-- 進捗メモ -->
+  <div class="memo-card">
+    <label for="progressMemo">📝 進捗・引き継ぎメモ（自動保存）</label>
+    <textarea id="progressMemo" placeholder="例：投票締切 1/20、次点持越し候補は第2部から3曲選定予定..."></textarea>
+  </div>
+
+  <!-- 重要ルール -->
+  <div class="warn-card">
+    <h4>⚠️ 運用上の重要ルール</h4>
+    <ul>
+      <li><strong>Settings の B2（round_id）</strong>の行・列は絶対に動かさない（Handoff の数式が参照）。</li>
+      <li><strong>Submissions の青列（A〜AA）</strong>はシステム自動管理、<strong>黄列（AB〜AI）</strong>が運営編集領域です。</li>
+      <li>シートを手動修正したら <span class="menu-tag">🔄 閲覧ページのキャッシュを更新</span> を実行してください。</li>
+    </ul>
+  </div>
+
+  <div class="footer-actions">
+    <button type="button" class="reload-btn" onclick="loadState()">🔄 最新状態を読込</button>
+    <button type="button" class="reset-btn" onclick="confirmReset()">次回用にリセット</button>
+  </div>
+
+  <script>
+    let legacySheetName = '';
+    let saveTimer = null;
+
+    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"][data-step]'));
+    const memoEl = document.getElementById('progressMemo');
+    const saveStateText = document.getElementById('saveStateText');
+    const updatedAtText = document.getElementById('updatedAtText');
+
+    function updateProgressUI() {
+      let done = 0;
+      checkboxes.forEach(cb => {
+        const label = cb.closest('.task-item');
+        if (cb.checked) {
+          done++;
+          label.classList.add('done');
+        } else {
+          label.classList.remove('done');
+        }
+      });
+      const total = checkboxes.length;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      document.getElementById('progressText').textContent = `${done} / ${total} 完了 (${pct}%)`;
+      document.getElementById('progressFill').style.width = `${pct}%`;
+    }
+
+    function collectState() {
+      const checks = {};
+      checkboxes.forEach(cb => { checks[cb.dataset.step] = cb.checked; });
+      return { checks, memo: memoEl.value };
+    }
+
+    function scheduleSave(immediate) {
+      updateProgressUI();
+      saveStateText.textContent = '保存中...';
+      if (saveTimer) clearTimeout(saveTimer);
+      const runSave = () => {
+        google.script.run
+          .withSuccessHandler(res => {
+            saveStateText.textContent = '保存済み（全員に共有）';
+            updatedAtText.textContent = (res && res.updatedAt) ? res.updatedAt : '';
+          })
+          .withFailureHandler(err => {
+            saveStateText.textContent = '保存エラー: ' + (err && err.message ? err.message : err);
+          })
+          .saveGuideState(collectState());
+      };
+      if (immediate) runSave();
+      else saveTimer = setTimeout(runSave, 500);
+    }
+
+    function loadState() {
+      saveStateText.textContent = '読み込み中...';
+      google.script.run
+        .withSuccessHandler(data => {
+          document.getElementById('roundIdBadge').textContent = 'round_id: ' + (data.roundId || '-');
+          document.getElementById('roundNameTitle').textContent = (data.roundName || '選曲システム') + ' 運用フロー';
+          legacySheetName = data.legacySheetName || '';
+          const legacyBtn = document.getElementById('legacySheetBtn');
+          if (legacySheetName && data.hasLegacySheet) {
+            legacyBtn.textContent = legacySheetName + 'を開く';
+            legacyBtn.style.display = '';
+          } else {
+            legacyBtn.style.display = 'none';
+          }
+
+          if (data.manualDocUrl && /^https?:\/\//i.test(data.manualDocUrl)) {
+            document.getElementById('manualDocLink').href = data.manualDocUrl;
+          }
+
+          const checks = (data.state && data.state.checks) || {};
+          checkboxes.forEach(cb => { cb.checked = !!checks[cb.dataset.step]; });
+          memoEl.value = (data.state && typeof data.state.memo === 'string') ? data.state.memo : '';
+          updatedAtText.textContent = (data.state && data.state.updatedAt) ? data.state.updatedAt : '';
+          saveStateText.textContent = 'スプレッドシートに共有保存';
+          updateProgressUI();
+        })
+        .withFailureHandler(err => {
+          saveStateText.textContent = '読込エラー: ' + (err && err.message ? err.message : err);
+        })
+        .getGuideState();
+    }
+
+    function confirmReset() {
+      if (!confirm('チェック状態と進捗メモをすべてクリアしますか？（次の募集回次を始める時に使用します）')) return;
+      saveStateText.textContent = 'リセット中...';
+      google.script.run
+        .withSuccessHandler(() => {
+          checkboxes.forEach(cb => { cb.checked = false; });
+          memoEl.value = '';
+          updatedAtText.textContent = '';
+          saveStateText.textContent = 'リセットしました';
+          updateProgressUI();
+        })
+        .withFailureHandler(err => {
+          saveStateText.textContent = 'リセットエラー: ' + (err && err.message ? err.message : err);
+        })
+        .resetGuideState();
+    }
+
+    function openSheet(name) {
+      google.script.run.activateGuideSheet(name);
+    }
+
+    function openLegacySheet() {
+      if (legacySheetName) google.script.run.activateGuideSheet(legacySheetName);
+    }
+
+    checkboxes.forEach(cb => cb.addEventListener('change', () => scheduleSave(true)));
+    memoEl.addEventListener('input', () => scheduleSave(false));
+
+    loadState();
+  </script>
+</body>
+</html>

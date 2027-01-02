@@ -533,8 +533,25 @@ function findOwnedMatches_(ownedList, title) {
     .map(o => ({ no: o.no, titleJa: o.titleJa, titleEn: o.titleEn, composer: o.composer, publisher: o.publisher, duration: o.duration, grade: o.grade, category: o.category, remarks: o.remarks }));
 }
 
+function isMemberSummaryOrNumericRow_(part, name) {
+  const p = String(part || '').normalize('NFKC').trim();
+  const n = String(name || '').normalize('NFKC').trim();
+  if (!p || !n) return true;
+  // 見出し行・集計行（合計・人数など）を除外
+  if (/^(パート|パート名|part|合計|総計|小計|計|総人数|団員数|人数|total|sum|count)$/i.test(p)) return true;
+  if (/^(名前|氏名|お名前|団員名|name|合計|総計|小計|計|総人数|団員数|人数|total|sum|count)$/i.test(n)) return true;
+  // 数字のみ・人数表記（例: 3, 12, 5人, 4名, 3名(休団1), 計5名, (3), 10.5% 等）・記号のみ・数式エラーを除外
+  if (/^[+-]?\d+(?:[.,]\d+)?\s*(?:人|名|名様|件|%)?$/.test(n)) return true;
+  if (/^(?:計|合計|約)?\s*\d+(?:\.\d+)?\s*(?:人|名)(?:\s*\(.*\))?$/.test(n)) return true;
+  if (/^(?:計|合計|約)\s*\d+(?:\.\d+)?(?:\s*\(.*\))?$/.test(n)) return true;
+  if (/^\(\s*\d+(?:\s*(?:人|名))?\s*\)$/.test(n)) return true;
+  if (/^[-ー―—‐・.]+$/.test(n)) return true;
+  if (/^#[A-Z0-9\/!?]+$/i.test(n) || /^#[A-Z0-9\/!?]+$/i.test(p)) return true;
+  return false;
+}
+
 function getMembers_() {
-  const cached = getChunkedCache_('members_list');
+  const cached = getChunkedCache_('members_list_v2');
   if (cached) return cached;
   const s = getSettingsRaw_();
   const sheetId = extractSpreadsheetId_(s.members_sheet_url);
@@ -556,9 +573,7 @@ function getMembers_() {
   for (let i = 0; i < rows.length; i++) {
     const part = String(rows[i][0] || '').trim();
     const name = String(rows[i][1] || '').trim();
-    if (!part || !name) continue;
-    // 先頭付近の見出し行をスキップ
-    if (i < 5 && /^(パート|part)$/i.test(part) && /^(名前|氏名|お名前|name)$/i.test(name)) continue;
+    if (isMemberSummaryOrNumericRow_(part, name)) continue;
     const key = `${part}\t${name}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -570,7 +585,7 @@ function getMembers_() {
     part: m.part,
     name: nameToParts[m.name].size > 1 ? `${m.name}（${m.part}）` : m.name
   }));
-  putChunkedCache_('members_list', list, 600);
+  putChunkedCache_('members_list_v2', list, 600);
   return list;
 }
 
@@ -631,7 +646,7 @@ function getChunkedCache_(baseKey) {
 
 function clearAllCaches_() {
   const cache = CacheService.getScriptCache();
-  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list', 'program_public'];
+  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list', 'members_list_v2', 'program_public'];
   const keys = [];
   bases.forEach(b => {
     keys.push(b + '_meta');

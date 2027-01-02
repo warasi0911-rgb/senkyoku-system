@@ -103,7 +103,8 @@ function setupSheets() {
       ['public_site_url', 'https://senkyoku-system.web.app', '公開サイトのURL（投票フォームの案内文に使用）'],
       ['voting_form_url', '', '自動作成された団員投票フォームURL（自動記入）'],
       ['voting_response_sheet', '', '投票回答タブ名（自動記入）'],
-      ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに投票フォームへのボタンを表示']
+      ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに投票フォームへのボタンを表示'],
+      ['committee_passcode', '', '選曲委員用合言葉（program.htmlの編集モード解除に必要・空欄は閲覧専用）']
     ];
     st.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
     st.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#d9ead3');
@@ -267,6 +268,8 @@ function doPost(e) {
     if (action === 'submit') return jsonResponse_(handleSubmit_(body));
     if (action === 'getMySubmissions') return jsonResponse_(handleGetMySubmissions_(body));
     if (action === 'withdraw') return jsonResponse_(handleWithdraw_(body));
+    if (action === 'getProgramData') return jsonResponse_(handleGetProgramData_(body));
+    if (action === 'saveProgramPlans') return jsonResponse_(handleSaveProgramPlans_(body));
 
     return jsonResponse_({ success: false, error: '不明なアクションです: ' + action });
   } catch (err) {
@@ -350,7 +353,8 @@ function getPublicSettings_() {
     showVotingLink: String(s.show_voting_link || '').toUpperCase() === 'TRUE',
     programVotingFormUrl: s.program_voting_form_url || '',
     programVotingResponseSheet: s.program_voting_response_sheet || '',
-    showProgramVotingLink: String(s.show_program_voting_link || '').toUpperCase() === 'TRUE'
+    showProgramVotingLink: String(s.show_program_voting_link || '').toUpperCase() === 'TRUE',
+    hasCommitteePasscode: !!String(s.committee_passcode || '').trim()
   };
 }
 
@@ -602,7 +606,7 @@ function getChunkedCache_(baseKey) {
 
 function clearAllCaches_() {
   const cache = CacheService.getScriptCache();
-  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list'];
+  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list', 'program_public'];
   const keys = [];
   bases.forEach(b => {
     keys.push(b + '_meta');
@@ -2475,6 +2479,7 @@ function applyProgramToSubmissions() {
       subSheet.getRange(c.rowNum, 32).setValue('');
     });
     SpreadsheetApp.flush();
+    clearAllCaches_();
   } finally {
     lock.releaseLock();
   }
@@ -2601,17 +2606,361 @@ function getCompareSelectionState_(ss) {
   return { hasSheet: true, checkedMap, memoMap };
 }
 
-function buildProgramComparisonSheet() {
-  const ui = SpreadsheetApp.getUi();
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const plans = collectProgramPlans_(ss);
+function getProgramWebCandidates_(ss, settings, includeCommitteeFields) {
+  const recent = getRecentHistoryMap_(settings.excludeRecentN);
+  const sub = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  const list = [];
+  if (!sub || sub.getLastRow() <= 1) return list;
 
-  if (plans.length === 0) {
-    ui.alert('お知らせ', `採用曲（第1部〜第3部・アンコール）が入力された「${SHEETS.PROGRAM}」系シートが見つかりませんでした。\n先にプログラム案を作成してから実行してください。`, ui.ButtonSet.OK);
-    return;
+  const rows = sub.getDataRange().getDisplayValues().slice(1);
+  rows.forEach(r => {
+    if (String(r[1] || '').trim() !== settings.roundId) return;
+    if (String(r[3] || '').trim() !== '有効') return;
+
+    const submissionId = String(r[0] || '').trim();
+    const songId = String(r[12] || '').trim();
+    const title = String(r[13] || '').trim();
+    const duration = formatDuration_(r[21] || '');
+    const priceNum = Number(String(r[19] || '').replace(/[^\d]/g, '')) || 0;
+    const recentLabel = findRecentLabel_(recent, songId, title);
+
+    const item = {
+      submissionId,
+      songId,
+      title,
+      composer: String(r[14] || ''),
+      category: String(r[15] || ''),
+      partGroup: String(r[16] || ''),
+      publisher: String(r[17] || ''),
+      salesType: String(r[18] || ''),
+      estimatedPrice: priceNum,
+      grade: String(r[20] || ''),
+      duration,
+      durationSec: durationToSeconds_(duration),
+      formation: String(r[22] || ''),
+      youtubeUrl: String(r[23] || ''),
+      publisherUrl: String(r[24] || ''),
+      remarks: String(r[25] || ''),
+      recentConcert: recentLabel,
+      submitType: String(r[4] || '新規投稿'),
+      carryoverCount: parseInt(r[6], 10) || 0,
+      prevVotes: String(r[7] || '')
+    };
+
+    if (includeCommitteeFields) {
+      const votesRaw = String(r[27] || '').replace(/[^\d]/g, '');
+      item.votes = votesRaw !== '' ? Number(votesRaw) : null;
+      item.voteRate = String(r[28] || '').trim();
+      item.decision = String(r[31] || '').trim();
+      item.reviewMemo = String(r[30] || '').trim();
+    }
+    list.push(item);
+  });
+
+  if (includeCommitteeFields) {
+    list.sort((a, b) => {
+      const vA = a.votes === null ? -1 : a.votes;
+      const vB = b.votes === null ? -1 : b.votes;
+      if (vA !== vB) return vB - vA;
+      const oA = CATEGORY_ORDER[a.category] || 99;
+      const oB = CATEGORY_ORDER[b.category] || 99;
+      if (oA !== oB) return oA - oB;
+      return a.title.localeCompare(b.title, 'ja');
+    });
+  }
+  return list;
+}
+
+function collectProgramPlansRaw_(ss) {
+  const cmpState = getCompareSelectionState_(ss);
+  const plans = [];
+  const sheets = ss.getSheets();
+
+  sheets.forEach(sh => {
+    if (sh.getLastRow() < 10 || sh.getLastColumn() < 3) return;
+    const hA = String(sh.getRange('A10').getDisplayValue() || '').trim();
+    const hC = String(sh.getRange('C10').getDisplayValue() || '').trim();
+    if (hA !== '配置' || !hC.includes('候補曲')) return;
+
+    const sheetName = sh.getName();
+    const planName = String(sh.getRange('J1').getDisplayValue() || '').trim() || sheetName;
+    const conceptMemo = String(sh.getRange('M4').getDisplayValue() || '').trim();
+    const budgetRaw = String(sh.getRange('J4').getDisplayValue() || '').replace(/[^\d]/g, '');
+    const budgetLimit = budgetRaw !== '' ? Number(budgetRaw) : null;
+
+    const targetVals = sh.getRange('D4:D7').getDisplayValues().map(r => formatDuration_(r[0] || ''));
+    const targetDurations = {
+      '第1部': targetVals[0] || '',
+      '第2部': targetVals[1] || '',
+      '第3部': targetVals[2] || '',
+      'アンコール': targetVals[3] || ''
+    };
+
+    const lastRow = Math.max(sh.getLastRow(), PROGRAM_LAST_ROW);
+    const rowCount = Math.max(0, lastRow - PROGRAM_FIRST_ROW + 1);
+    const maxCols = Math.min(Math.max(sh.getLastColumn(), 15), 15);
+    const rows = rowCount > 0 ? sh.getRange(PROGRAM_FIRST_ROW, 1, rowCount, maxCols).getDisplayValues() : [];
+
+    const songs = [];
+    rows.forEach(r => {
+      const part = String(r[0] || '').trim();
+      const songCell = String(r[2] || '').trim();
+      if (!PROGRAM_PARTS.includes(part) || !songCell) return;
+      const m = songCell.match(/^\[(SUB-[A-Z0-9]+)\]\s*(.*)$/);
+      if (!m) return;
+      songs.push({
+        part,
+        subId: m[1],
+        title: m[2] || songCell,
+        memo: String(r[14] || '').trim()
+      });
+    });
+
+    plans.push({
+      sheetName,
+      planName,
+      conceptMemo,
+      budgetLimit,
+      targetDurations,
+      selectedForVote: !!cmpState.checkedMap[sheetName],
+      compareMemo: cmpState.memoMap[sheetName] || '',
+      songs
+    });
+  });
+
+  return plans;
+}
+
+function handleGetProgramData_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rawSettings = getSettingsRaw_();
+  const settings = getPublicSettings_();
+  const configuredPass = String(rawSettings.committee_passcode || '').trim();
+  const inputPass = String((body && body.passcode) || '').trim();
+
+  let isCommittee = false;
+  let authError = '';
+  if (inputPass) {
+    if (!configuredPass) {
+      authError = 'Settings シートに「committee_passcode」（選曲委員用合言葉）が設定されていないため、編集モードを開けません。';
+    } else if (inputPass === configuredPass) {
+      isCommittee = true;
+    } else {
+      authError = '選曲委員用の合言葉が一致しません。';
+    }
   }
 
+  if (!isCommittee && !authError) {
+    const cached = getChunkedCache_('program_public');
+    if (cached) return { success: true, data: cached };
+  }
+
+  const allPlans = collectProgramPlansRaw_(ss);
+  const candidates = getProgramWebCandidates_(ss, settings, isCommittee);
+  const candidateMap = {};
+  candidates.forEach(c => { candidateMap[c.submissionId] = c; });
+
+  if (isCommittee) {
+    return {
+      success: true,
+      data: {
+        settings,
+        isCommittee: true,
+        plans: allPlans,
+        candidates,
+        updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm')
+      }
+    };
+  }
+
+  // 閲覧専用モード: Program比較で☑️された案（未チェック時はshowProgramVotingLink=TRUEなら採用曲あり全案）のみ公開
+  const nonEmptyPlans = allPlans
+    .map(p => ({
+      sheetName: p.sheetName,
+      planName: p.planName,
+      conceptMemo: p.conceptMemo,
+      selectedForVote: p.selectedForVote,
+      songs: p.songs.filter(s => PROGRAM_ADOPT_PARTS.includes(s.part) && candidateMap[s.subId])
+    }))
+    .filter(p => p.songs.length > 0);
+
+  const checkedOnly = nonEmptyPlans.filter(p => p.selectedForVote);
+  const publicPlans = checkedOnly.length > 0
+    ? checkedOnly
+    : (settings.showProgramVotingLink ? nonEmptyPlans : []);
+
+  const usedSongIds = new Set();
+  publicPlans.forEach(p => p.songs.forEach(s => usedSongIds.add(s.subId)));
+  const publicSongsById = {};
+  usedSongIds.forEach(id => { if (candidateMap[id]) publicSongsById[id] = candidateMap[id]; });
+
+  const payload = {
+    settings,
+    isCommittee: false,
+    authError,
+    plans: publicPlans,
+    songsById: publicSongsById,
+    updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm')
+  };
+
+  if (!authError) {
+    putChunkedCache_('program_public', payload, 300);
+  }
+  return { success: true, data: payload };
+}
+
+function writePlanDataToSheet_(sh, plan, titleBySubId) {
+  sh.getRange('J1').setValue(String(plan.planName || sh.getName()).trim());
+  sh.getRange('M4').setValue(String(plan.conceptMemo || ''));
+  const budgetVal = (plan.budgetLimit !== null && plan.budgetLimit !== undefined && String(plan.budgetLimit).trim() !== '')
+    ? Number(String(plan.budgetLimit).replace(/[^\d]/g, ''))
+    : '';
+  sh.getRange('J4').setValue(budgetVal === '' || isNaN(budgetVal) ? '' : budgetVal);
+
+  const td = plan.targetDurations || {};
+  const targetRows = [
+    [formatDuration_(td['第1部'] || '')],
+    [formatDuration_(td['第2部'] || '')],
+    [formatDuration_(td['第3部'] || '')],
+    [formatDuration_(td['アンコール'] || '')]
+  ];
+  sh.getRange('D4:D7').setValues(targetRows);
+
+  const totalRows = PROGRAM_LAST_ROW - PROGRAM_FIRST_ROW + 1;
+  const colA = [];
+  const colC = [];
+  const colO = [];
+  const songs = Array.isArray(plan.songs) ? plan.songs.slice(0, totalRows) : [];
+
+  for (let i = 0; i < totalRows; i++) {
+    const s = songs[i];
+    if (s && PROGRAM_PARTS.includes(s.part) && s.subId) {
+      const title = titleBySubId[s.subId] || s.title || '';
+      colA.push([s.part]);
+      colC.push([`[${s.subId}] ${title}`]);
+      colO.push([String(s.memo || '')]);
+    } else {
+      colA.push(['']);
+      colC.push(['']);
+      colO.push(['']);
+    }
+  }
+
+  sh.getRange(PROGRAM_FIRST_ROW, 1, totalRows, 1).setValues(colA);
+  sh.getRange(PROGRAM_FIRST_ROW, 3, totalRows, 1).setValues(colC);
+  sh.getRange(PROGRAM_FIRST_ROW, 15, totalRows, 1).setValues(colO);
+}
+
+function handleSaveProgramPlans_(body) {
+  const rawSettings = getSettingsRaw_();
+  const configuredPass = String(rawSettings.committee_passcode || '').trim();
+  const inputPass = String((body && body.passcode) || '').trim();
+  if (!configuredPass) {
+    return { success: false, error: 'Settings シートに「committee_passcode」が設定されていないため保存できません。' };
+  }
+  if (!inputPass || inputPass !== configuredPass) {
+    return { success: false, error: '選曲委員用の合言葉が一致しません。' };
+  }
+
+  const incomingPlans = Array.isArray(body && body.plans) ? body.plans : [];
+  if (incomingPlans.length === 0) {
+    return { success: false, error: '保存するプログラム案が1件もありません。' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+    const titleBySubId = {};
+    if (subSheet && subSheet.getLastRow() > 1) {
+      const sRows = subSheet.getDataRange().getDisplayValues().slice(1);
+      sRows.forEach(r => {
+        const sid = String(r[0] || '').trim();
+        if (sid) titleBySubId[sid] = String(r[13] || '').trim();
+      });
+    }
+
+    const isProgramSheet = sh => {
+      if (!sh || sh.getLastRow() < 10 || sh.getLastColumn() < 3) return false;
+      const hA = String(sh.getRange('A10').getDisplayValue() || '').trim();
+      const hC = String(sh.getRange('C10').getDisplayValue() || '').trim();
+      return hA === '配置' && hC.includes('候補曲');
+    };
+
+    const usedSheetNames = new Set();
+    const savedCheckedMap = {};
+    const savedMemoMap = {};
+    const savedNames = [];
+
+    incomingPlans.forEach((plan, idx) => {
+      let shName = String(plan.sheetName || '').trim();
+      let sh = shName ? ss.getSheetByName(shName) : null;
+
+      if (sh && !isProgramSheet(sh)) {
+        sh = null;
+        shName = '';
+      }
+
+      if (!sh) {
+        // 新規タブ名を安全に採番
+        const labels = ['', '_案B', '_案C', '_案D', '_案E', '_案F', '_案G', '_案H', '_案I', '_案J'];
+        for (let i = 0; i < labels.length; i++) {
+          const cand = SHEETS.PROGRAM + labels[i];
+          if (!ss.getSheetByName(cand) && !usedSheetNames.has(cand)) {
+            shName = cand;
+            break;
+          }
+        }
+        if (!shName || ss.getSheetByName(shName)) {
+          shName = `${SHEETS.PROGRAM}_${Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MMdd_HHmmss')}_${idx + 1}`;
+        }
+        sh = buildProgramSheet_(ss, shName, plan.planName || `案${idx + 1}`);
+      }
+
+      usedSheetNames.add(shName);
+      writePlanDataToSheet_(sh, plan, titleBySubId);
+      savedCheckedMap[shName] = !!plan.selectedForVote;
+      savedMemoMap[shName] = String(plan.compareMemo || '');
+      savedNames.push(shName);
+    });
+
+    // 削除指定された Program 系タブがあれば安全に削除（最低1タブは残す）
+    const deletedList = Array.isArray(body && body.deletedSheetNames) ? body.deletedSheetNames : [];
+    deletedList.forEach(name => {
+      const targetName = String(name || '').trim();
+      if (!targetName || usedSheetNames.has(targetName)) return;
+      const sh = ss.getSheetByName(targetName);
+      if (sh && isProgramSheet(sh) && ss.getSheets().length > 1) {
+        ss.deleteSheet(sh);
+      }
+    });
+
+    SpreadsheetApp.flush();
+
+    // Program比較タブも最新化（☑️チェックと比較メモを保存内容で反映）
+    rebuildProgramComparisonSheetInternal_(ss, savedCheckedMap, savedMemoMap);
+    clearAllCaches_();
+
+    return {
+      success: true,
+      savedCount: savedNames.length,
+      savedSheetNames: savedNames,
+      updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm')
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function rebuildProgramComparisonSheetInternal_(ss, overrideCheckedMap, overrideMemoMap) {
+  const plans = collectProgramPlans_(ss);
+  if (plans.length === 0) return false;
+
   const prev = getCompareSelectionState_(ss);
+  const checkedMap = overrideCheckedMap || prev.checkedMap;
+  const memoMap = overrideMemoMap || prev.memoMap;
+
   let sh = ss.getSheetByName(SHEETS.PROGRAM_COMPARE);
   if (!sh) {
     sh = ss.insertSheet(SHEETS.PROGRAM_COMPARE);
@@ -2623,7 +2972,6 @@ function buildProgramComparisonSheet() {
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm');
   const settings = getPublicSettings_();
 
-  // 1〜2行目: タイトル・案内
   sh.getRange(1, 1, 1, colCount).merge()
     .setValue(`📊 プログラム案 横並び比較ボード（${settings.roundName} / ${plans.length}案 / 更新: ${nowStr}）`)
     .setFontWeight('bold').setFontSize(12).setBackground('#1e3a8a').setFontColor('#ffffff');
@@ -2634,11 +2982,10 @@ function buildProgramComparisonSheet() {
     .setFontSize(9).setFontColor('#374151').setBackground('#eff6ff').setWrap(true);
   sh.setRowHeight(2, 32);
 
-  // 3〜14行目: サマリー比較行
   const rows = [
     ['シート名'].concat(plans.map(p => p.sheetName)),
     ['案名'].concat(plans.map(p => p.planName)),
-    ['☑️ 投票にかける'].concat(plans.map(p => !!prev.checkedMap[p.sheetName])),
+    ['☑️ 投票にかける'].concat(plans.map(p => !!checkedMap[p.sheetName])),
     ['対象部'].concat(plans.map(p => p.usedPartsLabel)),
     ['曲数'].concat(plans.map(p => `${p.songs.length}曲`)),
     ['合計演奏時間（目標差）'].concat(plans.map(p => p.totalDuration ? `${p.totalDuration}${p.timeDiff ? `（${p.timeDiff}）` : ''}` : '-')),
@@ -2647,15 +2994,14 @@ function buildProgramComparisonSheet() {
     ['1次投票 合計 / 平均'].concat(plans.map(p => p.hasVotes ? `合計 ${p.totalFirstVotes}票（平均 ${p.avgFirstVotes.toFixed(1)}票/曲）` : '未集計')),
     ['過去6回 / 重複注意'].concat(plans.map(p => p.warningSummary || 'OK')),
     ['コンセプト・メモ'].concat(plans.map(p => p.conceptMemo || '')),
-    ['比較メモ（手入力）'].concat(plans.map(p => prev.memoMap[p.sheetName] || ''))
+    ['比較メモ（手入力）'].concat(plans.map(p => memoMap[p.sheetName] || ''))
   ];
 
-  // 15行目以降: 曲が入っている部だけを横並びで曲順比較
   const activeParts = PROGRAM_ADOPT_PARTS.filter(pt => plans.some(p => p.songs.some(s => s.part === pt)));
   const partHeaderRows = [];
   activeParts.forEach(part => {
     const maxInPart = plans.reduce((mx, p) => Math.max(mx, p.songs.filter(s => s.part === part).length), 0);
-    partHeaderRows.push(3 + rows.length); // 1-based row index
+    partHeaderRows.push(3 + rows.length);
     rows.push([`▼ ${part}`].concat(plans.map(p => {
       const cnt = p.songs.filter(s => s.part === part).length;
       return cnt > 0 ? `${cnt}曲` : '（なし）';
@@ -2666,10 +3012,7 @@ function buildProgramComparisonSheet() {
       plans.forEach(p => {
         const partSongs = p.songs.filter(s => s.part === part);
         const s = partSongs[idx];
-        if (!s) {
-          line.push('');
-          return;
-        }
+        if (!s) { line.push(''); return; }
         const meta = [
           s.duration || '',
           s.grade ? `Gr.${s.grade}` : '',
@@ -2690,7 +3033,6 @@ function buildProgramComparisonSheet() {
     .setVerticalAlignment('top').setWrap(true)
     .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
 
-  // スタイリング
   sh.getRange(3, 1, rows.length, 1).setFontWeight('bold').setBackground('#f3f4f6');
   sh.getRange(3, 2, 1, plans.length).setFontSize(9).setFontColor('#6b7280').setBackground('#f9fafb');
   sh.getRange(4, 1, 1, colCount).setFontWeight('bold').setFontSize(11).setBackground('#1d4ed8').setFontColor('#ffffff');
@@ -2708,11 +3050,22 @@ function buildProgramComparisonSheet() {
   }
   sh.setFrozenRows(5);
   sh.setFrozenColumns(1);
+  return { sh, count: plans.length };
+}
 
-  ss.setActiveSheet(sh);
+function buildProgramComparisonSheet() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const res = rebuildProgramComparisonSheetInternal_(ss);
+  if (!res) {
+    ui.alert('お知らせ', `採用曲（第1部〜第3部・アンコール）が入力された「${SHEETS.PROGRAM}」系シートが見つかりませんでした。\n先にプログラム案を作成してから実行してください。`, ui.ButtonSet.OK);
+    return;
+  }
+  clearAllCaches_();
+  ss.setActiveSheet(res.sh);
   ui.alert(
     '比較ボードを更新しました',
-    `${plans.length} 個のプログラム案を「${SHEETS.PROGRAM_COMPARE}」タブへ横並びでまとめました！\n\n・5行目の「☑️ 投票にかける」にチェックを入れた案（3〜4案）だけが、決選投票フォーム作成の対象になります。\n・各案タブを修正したあとは、もう一度このメニューを実行すると最新内容へ更新されます。`,
+    `${res.count} 個のプログラム案を「${SHEETS.PROGRAM_COMPARE}」タブへ横並びでまとめました！\n\n・5行目の「☑️ 投票にかける」にチェックを入れた案（3〜4案）だけが、決選投票フォーム作成および program.html 閲覧モードの対象になります。\n・各案タブを修正したあとは、もう一度このメニューを実行すると最新内容へ更新されます。`,
     ui.ButtonSet.OK
   );
 }

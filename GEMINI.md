@@ -13,7 +13,7 @@
   - **AB〜AI列（28〜35列）**: 運営編集領域（投票希望数, 投票率, 次回持越[AD列], レビューメモ, 採否・配置[AF列], 確定区分, 確定費用, 楽譜係メモ）→ **コードからの上書き禁止**
 - `Songs`（15列）: 既存曲は空欄のみ安全自動補完
 - `History`（7列）: 演奏会Noは1以上の半角整数のみ直近N回（`exclude_recent_n`）判定対象
-- `Program`（A〜O表示＋P・Q非表示補助列）: プルダウン選択＋自動集計シミュレーション用。複製（`Program_案B` 等）で複数案作成、`Program比較` タブで横並び比較＆☑️投票対象絞り込み、決定時のみメニュー確認付きで `Submissions` AF列へ反映
+- `Program`（A〜O表示＋P・Q非表示補助列）: プルダウン選択＋自動集計シミュレーション用。複製（`Program_案B` 等）で複数案作成、`Program比較` タブで横並び比較＆☑️投票対象絞り込み、決定時のみメニュー確認付きで `Submissions` AF列へ反映。Web画面 `program.html` からも閲覧比較および `Settings` の `committee_passcode` 認証付きで双方向編集・保存可能
 - `Handoff`（11列）: FILTER数式を維持する
 - 外部参照（`owned_sheet_url` / `members_sheet_url`）: `openById` ＋ `CacheService` 25,000文字分割キャッシュを維持する
 

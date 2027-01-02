@@ -56,6 +56,8 @@ function onOpen() {
     .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
     .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
     .addItem('🎼 プログラム作成シート(Program)を作成・案を追加', 'setupProgramSheet')
+    .addItem('🗳️ プログラム決選投票フォームを自動作成', 'createProgramVotingForm')
+    .addItem('🏆 プログラム投票結果を集計', 'aggregateProgramVotes')
     .addItem('✅ 現在のProgram案をSubmissions(採否・配置)へ反映', 'applyProgramToSubmissions')
     .addItem('🔁 チェックした曲を今回の募集へ持ち越す', 'carryOverCheckedSongs')
     .addItem(`🔁 ${SHEETS.LEGACY}でチェックした曲を今回の募集へ持ち越す`, 'carryOverFromLegacySheet')
@@ -343,7 +345,10 @@ function getPublicSettings_() {
     publicSiteUrl: s.public_site_url || '',
     votingFormUrl: s.voting_form_url || '',
     votingResponseSheet: s.voting_response_sheet || '',
-    showVotingLink: String(s.show_voting_link || '').toUpperCase() === 'TRUE'
+    showVotingLink: String(s.show_voting_link || '').toUpperCase() === 'TRUE',
+    programVotingFormUrl: s.program_voting_form_url || '',
+    programVotingResponseSheet: s.program_voting_response_sheet || '',
+    showProgramVotingLink: String(s.show_program_voting_link || '').toUpperCase() === 'TRUE'
   };
 }
 
@@ -2479,6 +2484,289 @@ function applyProgramToSubmissions() {
     'Handoff タブを開くと、決定曲が楽譜係向けに自動抽出されています。'
   ].filter(Boolean).join('\n');
   ui.alert('反映完了', doneMsg, ui.ButtonSet.OK);
+}
+
+// ==========================================
+// プログラム決選投票フォーム自動作成 ＆ 集計
+// ==========================================
+function collectProgramPlans_(ss) {
+  const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+  const youtubeBySubId = {};
+  if (subSheet && subSheet.getLastRow() > 1) {
+    const subRows = subSheet.getDataRange().getDisplayValues().slice(1);
+    subRows.forEach(r => {
+      const sid = String(r[0] || '').trim();
+      if (sid) youtubeBySubId[sid] = String(r[23] || '').trim();
+    });
+  }
+
+  const plans = [];
+  const sheets = ss.getSheets();
+  sheets.forEach(sh => {
+    if (sh.getLastRow() < PROGRAM_FIRST_ROW || sh.getLastColumn() < 3) return;
+    const hA = String(sh.getRange('A10').getDisplayValue() || '').trim();
+    const hC = String(sh.getRange('C10').getDisplayValue() || '').trim();
+    if (hA !== '配置' || !hC.includes('候補曲')) return;
+
+    const sheetName = sh.getName();
+    const planName = String(sh.getRange('J1').getDisplayValue() || '').trim() || sheetName;
+    const conceptMemo = String(sh.getRange('M4').getDisplayValue() || '').trim();
+    const totalDuration = String(sh.getRange('C8').getDisplayValue() || '').trim();
+    const totalCost = String(sh.getRange('F8').getDisplayValue() || '').trim();
+    const avgGrade = String(sh.getRange('G8').getDisplayValue() || '').trim();
+
+    const lastRow = Math.max(sh.getLastRow(), PROGRAM_LAST_ROW);
+    const rowCount = lastRow - PROGRAM_FIRST_ROW + 1;
+    const maxCols = Math.min(Math.max(sh.getLastColumn(), 15), 15);
+    const rows = sh.getRange(PROGRAM_FIRST_ROW, 1, rowCount, maxCols).getDisplayValues();
+
+    const songs = [];
+    rows.forEach(r => {
+      const part = String(r[0] || '').trim();
+      const songCell = String(r[2] || '').trim();
+      if (!PROGRAM_ADOPT_PARTS.includes(part) || !songCell) return;
+      const m = songCell.match(/^\[(SUB-[A-Z0-9]+)\]\s*(.*)$/);
+      const subId = m ? m[1] : '';
+      const title = m ? (m[2] || songCell) : songCell;
+      songs.push({
+        part,
+        subId,
+        title,
+        composer: String(r[3] || '').trim(),
+        genre: String(r[4] || '').trim(),
+        duration: String(r[6] || '').trim(),
+        grade: String(r[7] || '').trim(),
+        salesType: String(r[8] || '').trim(),
+        youtubeUrl: (subId && youtubeBySubId[subId]) ? youtubeBySubId[subId] : '',
+        memo: String(r[14] || '').trim()
+      });
+    });
+
+    if (songs.length > 0) {
+      plans.push({
+        sheetName,
+        planName,
+        conceptMemo,
+        totalDuration,
+        totalCost,
+        avgGrade,
+        songs
+      });
+    }
+  });
+
+  return plans;
+}
+
+function createProgramVotingForm() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getPublicSettings_();
+  const plans = collectProgramPlans_(ss);
+
+  if (plans.length === 0) {
+    ui.alert('お知らせ', `採用曲（第1部〜第3部・アンコール）が入力された「${SHEETS.PROGRAM}」系シートが見つかりませんでした。\n先にプログラム案を作成してから実行してください。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const planPreview = plans.map((p, idx) =>
+    `${idx + 1}. [${p.sheetName}] ${p.planName}（全${p.songs.length}曲${p.totalDuration ? ' / ' + p.totalDuration : ''}）`
+  ).join('\n');
+
+  const warnSingle = plans.length === 1 ? '\n\n⚠️ 対象案が1つだけです。複数案を比較する場合は先に「🎼 プログラム作成シート(Program)を作成・案を追加」で案を追加してください。' : '';
+  const confirm = ui.alert(
+    'プログラム決選投票フォームの作成',
+    `${settings.roundName} のプログラム決選投票フォームを作成します（ラジオボタン1案選択＋任意コメント）。\n\n【対象のプログラム案（${plans.length}案）】\n${planPreview}${warnSingle}\n\nよろしいですか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const form = FormApp.create(`${settings.roundName} プログラム決選投票`);
+  const listUrl = settings.publicSiteUrl ? `${settings.publicSiteUrl.replace(/\/$/, '')}/list.html` : '';
+  form.setDescription(
+    `選曲委員会で絞り込んだプログラム案の中から、もっとも演奏してみたい案を1つ選んで投票してください。\n` +
+    (listUrl ? `\n全候補曲の詳細・楽器編成の確認はこちら：\n${listUrl}\n` : '') +
+    `\n※各案の曲目・演奏時間・参考音源URLは下記の案内欄をご確認ください。`
+  );
+
+  form.addTextItem().setTitle('お名前（重複回答の確認用）').setRequired(true);
+
+  const choiceLabels = [];
+  plans.forEach(p => {
+    const headerMeta = [
+      `全${p.songs.length}曲`,
+      p.totalDuration ? `合計 ${p.totalDuration}` : '',
+      p.avgGrade ? `平均Gr.${p.avgGrade}` : ''
+    ].filter(Boolean).join(' ／ ');
+
+    const descLines = [];
+    if (p.conceptMemo) {
+      descLines.push(`【コンセプト・メモ】\n${p.conceptMemo}`, '');
+    }
+
+    PROGRAM_ADOPT_PARTS.forEach(part => {
+      const partSongs = p.songs.filter(s => s.part === part);
+      if (partSongs.length === 0) return;
+      descLines.push(`▼ ${part}`);
+      partSongs.forEach((s, idx) => {
+        const meta = [s.composer, s.duration, s.grade ? `Gr.${s.grade}` : ''].filter(Boolean).join(' ／ ');
+        descLines.push(`${idx + 1}. ${s.title}${meta ? `（${meta}）` : ''}`);
+        if (s.youtubeUrl) descLines.push(`   ▶ 音源: ${s.youtubeUrl}`);
+        if (s.memo) descLines.push(`   ※ ${s.memo}`);
+      });
+      descLines.push('');
+    });
+
+    form.addSectionHeaderItem()
+      .setTitle(`■ ${p.planName}（${headerMeta}）`)
+      .setHelpText(descLines.join('\n').trim());
+
+    choiceLabels.push(`[${p.sheetName}] ${p.planName}（全${p.songs.length}曲${p.totalDuration ? ' / ' + p.totalDuration : ''}）`);
+  });
+
+  form.addMultipleChoiceItem()
+    .setTitle('もっとも演奏してみたいプログラム案を1つ選んでください')
+    .setChoiceValues(choiceLabels)
+    .setRequired(true);
+
+  form.addParagraphTextItem()
+    .setTitle('ご意見・ご感想・曲順や演出へのコメント（任意）')
+    .setRequired(false);
+
+  const beforeIds = new Set(ss.getSheets().map(s => s.getSheetId()));
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  SpreadsheetApp.flush();
+  Utilities.sleep(1500);
+
+  let responseSheetName = '';
+  const newSheet = ss.getSheets().find(s => !beforeIds.has(s.getSheetId()));
+  if (newSheet) {
+    const baseName = `プログラム投票回答_${settings.roundId}`;
+    responseSheetName = ss.getSheetByName(baseName)
+      ? `${baseName}_${Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MMdd_HHmm')}`
+      : baseName;
+    newSheet.setName(responseSheetName);
+  }
+
+  const publishedUrl = form.getPublishedUrl();
+  const editUrl = form.getEditUrl();
+  setSettingValue_('program_voting_form_url', publishedUrl);
+  if (responseSheetName) setSettingValue_('program_voting_response_sheet', responseSheetName);
+  const rawSettings = getSettingsRaw_();
+  if (rawSettings.show_program_voting_link === undefined) {
+    setSettingValue_('show_program_voting_link', 'FALSE');
+  }
+  clearAllCaches_();
+
+  ui.alert(
+    '🎉 プログラム決選投票フォームを作成しました！',
+    `対象案数：${plans.length} 案\n回答タブ「${responseSheetName || 'フォームの回答'}」をこのスプレッドシートへ接続しました。\n\n【団員共有用URL（回答URL）】\n${publishedUrl}\n\n【管理者用編集URL】\n${editUrl}\n\n※回答URLは Settings シートの program_voting_form_url に保存しました。\n※閲覧ページ(list.html)にボタンを出したい時は Settings の show_program_voting_link を TRUE にしてキャッシュを更新してください。`,
+    ui.ButtonSet.OK
+  );
+}
+
+function aggregateProgramVotes() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getPublicSettings_();
+  const resSheetName = settings.programVotingResponseSheet;
+
+  if (!resSheetName) {
+    ui.alert('エラー', 'Settingsシートの「program_voting_response_sheet」にプログラム投票回答タブ名が設定されていません。\n先に「🗳️ プログラム決選投票フォームを自動作成」を実行してください。', ui.ButtonSet.OK);
+    return;
+  }
+  const resSheet = ss.getSheetByName(resSheetName);
+  if (!resSheet) {
+    ui.alert('エラー', `回答シート「${resSheetName}」が見つかりません。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const rows = resSheet.getDataRange().getDisplayValues();
+  if (rows.length <= 1) {
+    ui.alert('お知らせ', 'まだ投票回答が0件です。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const headers = rows[0].map(h => String(h || '').trim());
+  const summaryHeaderText = 'プログラム投票 集計結果';
+  const existingSummaryCol = headers.indexOf(summaryHeaderText);
+  const formColCount = existingSummaryCol !== -1 ? existingSummaryCol : headers.length;
+
+  let voteCol = headers.slice(0, formColCount).findIndex(h => h.includes('プログラム案'));
+  if (voteCol === -1) {
+    // フォールバック: 回答値に [Program 等を含む列を探す
+    for (let c = 0; c < formColCount; c++) {
+      if (rows.slice(1).some(r => /^\[[^\]]+\]\s*/.test(String(r[c] || '').trim()))) {
+        voteCol = c;
+        break;
+      }
+    }
+  }
+  if (voteCol === -1) {
+    ui.alert('エラー', '回答シートからプログラム案の投票列を特定できませんでした。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const nameCol = headers.slice(0, formColCount).findIndex(h => h.includes('お名前') || h.includes('名前'));
+  const validAnswers = rows.slice(1).filter(r => String(r[voteCol] || '').trim() !== '');
+  if (validAnswers.length === 0) {
+    ui.alert('お知らせ', '有効な投票回答が0件です。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const counts = {};
+  const nameCounts = {};
+  validAnswers.forEach(r => {
+    const choice = String(r[voteCol] || '').trim();
+    counts[choice] = (counts[choice] || 0) + 1;
+    if (nameCol >= 0) {
+      const n = normalizeText_(r[nameCol] || '');
+      if (n) nameCounts[n] = (nameCounts[n] || 0) + 1;
+    }
+  });
+
+  const duplicateNamesCount = Object.values(nameCounts).filter(c => c > 1).length;
+  const totalVotes = validAnswers.length;
+  const ranking = Object.keys(counts)
+    .map(label => ({
+      label,
+      votes: counts[label],
+      rate: totalVotes > 0 ? counts[label] / totalVotes : 0
+    }))
+    .sort((a, b) => b.votes - a.votes || a.label.localeCompare(b.label, 'ja'));
+
+  // 回答シートの右側（既存の集計表位置、なければフォーム列の2列右）に集計表を出力
+  const startCol = existingSummaryCol !== -1 ? existingSummaryCol + 1 : formColCount + 2;
+  const clearRows = Math.max(resSheet.getLastRow(), ranking.length + 6);
+  resSheet.getRange(1, startCol, clearRows, 4).clearContent();
+
+  const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm');
+  resSheet.getRange(1, startCol, 1, 4).setValues([[summaryHeaderText, `有効回答: ${totalVotes}名`, `集計日時: ${nowStr}`, duplicateNamesCount > 0 ? `※重複名 ${duplicateNamesCount}件` : '']])
+    .setFontWeight('bold').setBackground('#dbeafe');
+  resSheet.getRange(2, startCol, 1, 4).setValues([['順位', 'プログラム案', '得票数', '得票率']])
+    .setFontWeight('bold').setBackground('#e0f2fe');
+
+  const outRows = ranking.map((item, idx) => [`${idx + 1}位`, item.label, item.votes, item.rate]);
+  resSheet.getRange(3, startCol, outRows.length, 4).setValues(outRows);
+  resSheet.getRange(3, startCol + 2, outRows.length, 1).setNumberFormat('#,##0"票"');
+  resSheet.getRange(3, startCol + 3, outRows.length, 1).setNumberFormat('0.0%');
+  resSheet.getRange(2, startCol, outRows.length + 1, 4).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  const msgLines = [
+    `有効回答数：${totalVotes} 名` + (duplicateNamesCount > 0 ? `（⚠️ 同一氏名の重複回答あり：${duplicateNamesCount} 名分を確認してください）` : ''),
+    '',
+    '【集計ランキング】'
+  ];
+  ranking.forEach((item, idx) => {
+    msgLines.push(`${idx + 1}位：${item.votes}票（${(item.rate * 100).toFixed(1)}%） ${item.label}`);
+  });
+  msgLines.push(
+    '',
+    `※回答タブ「${resSheetName}」の右側にも集計表を出力しました。`,
+    '※採用するプログラム案が決まったら、その案のタブを開いた状態で「✅ 現在のProgram案をSubmissions(採否・配置)へ反映」を実行してください。'
+  );
+
+  ui.alert('🏆 プログラム決選投票 集計結果', msgLines.join('\n'), ui.ButtonSet.OK);
 }
 
 // ==========================================

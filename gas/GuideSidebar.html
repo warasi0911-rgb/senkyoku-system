@@ -257,7 +257,7 @@
     <h1 id="roundNameTitle" class="round-title">選曲システム 運用フロー</h1>
     <div class="progress-row">
       <span>進捗状況</span>
-      <strong id="progressText">0 / 13 完了</strong>
+      <strong id="progressText">0 / 14 完了</strong>
     </div>
     <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
     <div class="save-status">
@@ -383,8 +383,15 @@
       <label class="task-item">
         <input type="checkbox" data-step="s4_program">
         <span class="task-text">
-          Program タブで曲順・演奏時間・予算をシミュレーションする
-          <span class="task-sub"><span class="menu-tag">🎼 プログラム作成シート(Program)を作成・案を追加</span> で案B等も比較可 → 決定後 <span class="menu-tag">✅ 現在のProgram案をSubmissions(採否・配置)へ反映</span></span>
+          Program タブで3〜4案を作成し、曲順・演奏時間・予算を比較する
+          <span class="task-sub"><span class="menu-tag">🎼 プログラム作成シート(Program)を作成・案を追加</span> で案B〜D等を追加</span>
+        </span>
+      </label>
+      <label class="task-item">
+        <input type="checkbox" data-step="s4_prog_vote">
+        <span class="task-text">
+          プログラム決選投票を実施・集計し、決定案を Submissions へ反映する
+          <span class="task-sub"><span class="menu-tag">🗳️ プログラム決選投票フォームを自動作成</span> → <span class="menu-tag">🏆 プログラム投票結果を集計</span> → 決定タブで <span class="menu-tag">✅ 現在のProgram案をSubmissions(採否・配置)へ反映</span></span>
         </span>
       </label>
       <label class="task-item">

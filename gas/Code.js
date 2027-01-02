@@ -7,6 +7,7 @@ const SHEETS = {
   SUBMISSIONS: 'Submissions',
   SONGS: 'Songs',
   HISTORY: 'History',
+  PROGRAM: 'Program',
   HANDOFF: 'Handoff',
   LEGACY: '第34回候補曲'
 };
@@ -54,6 +55,8 @@ function onOpen() {
     .addSeparator()
     .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
     .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
+    .addItem('🎼 プログラム作成シート(Program)を作成・案を追加', 'setupProgramSheet')
+    .addItem('✅ 現在のProgram案をSubmissions(採否・配置)へ反映', 'applyProgramToSubmissions')
     .addItem('🔁 チェックした曲を今回の募集へ持ち越す', 'carryOverCheckedSongs')
     .addItem(`🔁 ${SHEETS.LEGACY}でチェックした曲を今回の募集へ持ち越す`, 'carryOverFromLegacySheet')
     .addSeparator()
@@ -155,7 +158,11 @@ function setupSheets() {
     ho.getRange('I2:I').setNumberFormat('[h]:mm:ss');
   }
 
-  ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」はそのまま保護されています。`, ui.ButtonSet.OK);
+  if (!ss.getSheetByName(SHEETS.PROGRAM)) {
+    buildProgramSheet_(ss, SHEETS.PROGRAM, '案A');
+  }
+
+  ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Program / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」はそのまま保護されています。`, ui.ButtonSet.OK);
 }
 
 // ==========================================
@@ -2117,6 +2124,7 @@ function getGuideState() {
     roundName: settings.roundName,
     legacySheetName: SHEETS.LEGACY,
     hasLegacySheet: !!ss.getSheetByName(SHEETS.LEGACY),
+    hasProgramSheet: !!ss.getSheetByName(SHEETS.PROGRAM),
     manualDocUrl: rawSettings.manual_doc_url || DEFAULT_MANUAL_DOC_URL,
     state
   };
@@ -2142,6 +2150,335 @@ function activateGuideSheet(sheetName) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sh = ss.getSheetByName(String(sheetName || ''));
   if (sh) ss.setActiveSheet(sh);
+}
+
+// ==========================================
+// プログラム作成シート（Program）作成・複数案追加・Submissions反映
+// ==========================================
+const PROGRAM_FIRST_ROW = 11;
+const PROGRAM_LAST_ROW = 40;
+const PROGRAM_PARTS = ['第1部', '第2部', '第3部', 'アンコール', '予備・検討中'];
+const PROGRAM_ADOPT_PARTS = ['第1部', '第2部', '第3部', 'アンコール'];
+
+function buildProgramSheet_(ss, sheetName, planLabel) {
+  const sh = ss.insertSheet(sheetName);
+  const totalRows = PROGRAM_LAST_ROW - PROGRAM_FIRST_ROW + 1;
+
+  // 1行目: タイトルバー
+  sh.getRange('A1:C1').merge().setValue('🎼 プログラム編成シミュレーション')
+    .setFontWeight('bold').setFontSize(12).setBackground('#1e3a8a').setFontColor('#ffffff');
+  sh.getRange('D1:F1').merge().setFormula('=Settings!B3')
+    .setFontWeight('bold').setFontSize(11).setBackground('#1e3a8a').setFontColor('#ffffff');
+  sh.getRange('G1:H1').merge().setFormula('="回次: "&Settings!B2')
+    .setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#dbeafe');
+  sh.getRange('I1').setValue('案名:').setHorizontalAlignment('right')
+    .setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#dbeafe');
+  sh.getRange('J1:K1').merge().setValue(planLabel || '案A')
+    .setFontWeight('bold').setBackground('#fef08a').setFontColor('#111827');
+  sh.getRange('L1:O1').merge().setValue('※黄色セルを入力してください')
+    .setFontSize(9).setBackground('#1e3a8a').setFontColor('#dbeafe');
+  sh.setRowHeight(1, 30);
+
+  // 2行目: 操作ガイド
+  sh.getRange('A2:O2').merge()
+    .setValue('「配置」と「候補曲（プルダウン）」を選ぶと曲情報・時間・費用が自動集計されます。タブ複製（またはメニュー）で案B・案Cを比較でき、決定後は「⚙️ システム管理」→「✅ 現在のProgram案をSubmissionsへ反映」でHandoffまで連動します。')
+    .setFontSize(9).setFontColor('#374151').setBackground('#eff6ff').setWrap(true);
+  sh.setRowHeight(2, 32);
+
+  // 3〜8行目: リアルタイム集計ダッシュボード
+  sh.getRange('A3:H3').setValues([[
+    '区分', '曲数', '合計演奏時間', '目標時間(目安)', '時間差(過不足)', '概算費用合計', '平均グレード', '直近/重複注意'
+  ]]).setFontWeight('bold').setBackground('#dbeafe').setHorizontalAlignment('center');
+
+  const dashRows = [
+    ['第1部', '=COUNTIFS($A$11:$A$40,A4,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A4)', '00:25:00', '=IF(D4="","",IF(C4>=D4,"+","-")&TEXT(ABS(C4-D4),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A4)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A4),"")', '=IF(COUNTIFS($A$11:$A$40,A4,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A4,$M$11:$M$40,"<>")&"件","OK")'],
+    ['第2部', '=COUNTIFS($A$11:$A$40,A5,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A5)', '00:35:00', '=IF(D5="","",IF(C5>=D5,"+","-")&TEXT(ABS(C5-D5),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A5)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A5),"")', '=IF(COUNTIFS($A$11:$A$40,A5,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A5,$M$11:$M$40,"<>")&"件","OK")'],
+    ['第3部', '=COUNTIFS($A$11:$A$40,A6,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A6)', '', '=IF(D6="","",IF(C6>=D6,"+","-")&TEXT(ABS(C6-D6),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A6)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A6),"")', '=IF(COUNTIFS($A$11:$A$40,A6,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A6,$M$11:$M$40,"<>")&"件","OK")'],
+    ['アンコール', '=COUNTIFS($A$11:$A$40,A7,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A7)', '00:05:00', '=IF(D7="","",IF(C7>=D7,"+","-")&TEXT(ABS(C7-D7),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A7)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A7),"")', '=IF(COUNTIFS($A$11:$A$40,A7,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A7,$M$11:$M$40,"<>")&"件","OK")'],
+    ['合計（本編＋EC）', '=SUM(B4:B7)', '=SUM(C4:C7)', '=IF(COUNT(D4:D7)=0,"",SUM(D4:D7))', '=IF(D8="","",IF(C8>=D8,"+","-")&TEXT(ABS(C8-D8),"[h]:mm:ss"))', '=SUM(F4:F7)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>"),"")', '=IF(COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")&"件","OK")']
+  ];
+  sh.getRange('A4:H8').setValues(dashRows);
+  sh.getRange('D4:D7').setBackground('#fef9c3');
+  sh.getRange('A8:H8').setFontWeight('bold').setBackground('#e0f2fe');
+  sh.getRange('B4:B8').setNumberFormat('#,##0"曲"');
+  sh.getRange('C4:D8').setNumberFormat('[h]:mm:ss');
+  sh.getRange('F4:F8').setNumberFormat('¥#,##0');
+  sh.getRange('G4:G8').setNumberFormat('0.0');
+  sh.getRange('A3:H8').setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  // 右側: 予算チェック＆案メモ（J3:O8）
+  sh.getRange('J3:L3').setValues([['予算上限目安(円)', '予算残額', '判定']])
+    .setFontWeight('bold').setBackground('#dcfce7').setHorizontalAlignment('center');
+  sh.getRange('J4:L4').setValues([['', '=IF(J4="","",J4-F8)', '=IF(J4="","",IF(J4>=F8,"✅ 予算内","⚠️ 予算超過"))']]);
+  sh.getRange('J4').setBackground('#fef9c3').setNumberFormat('¥#,##0');
+  sh.getRange('K4').setNumberFormat('¥#,##0');
+  sh.getRange('L4').setHorizontalAlignment('center').setFontWeight('bold');
+  sh.getRange('J3:L4').setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  sh.getRange('M3:O3').merge().setValue('この案のコンセプト・メモ（手入力）')
+    .setFontWeight('bold').setBackground('#f3f4f6');
+  sh.getRange('M4:O8').merge().setBackground('#fef9c3').setVerticalAlignment('top').setWrap(true);
+  sh.getRange('M3:O8').setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  sh.getRange('J6:L6').merge().setValue('予備・検討中の曲数').setFontWeight('bold').setBackground('#f3f4f6');
+  sh.getRange('J7:L7').merge().setFormula('=COUNTIFS($A$11:$A$40,"予備・検討中",$C$11:$C$40,"<>")').setNumberFormat('#,##0"曲"').setHorizontalAlignment('center');
+  sh.getRange('J6:L7').setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  // 10行目: メイン編成表ヘッダー
+  const mainHeaders = [
+    '配置', '部内順', '候補曲（プルダウン選択）', '作編曲者', 'ジャンル',
+    '出版社', '演奏時間', 'グレード', '区分', '概算費用',
+    '投票数', '投票率', '過去6回/重複', '参考音源', '編成メモ（手入力）',
+    '候補リスト(自動)', '投稿ID(自動)'
+  ];
+  sh.getRange(10, 1, 1, mainHeaders.length).setValues([mainHeaders]).setFontWeight('bold');
+  sh.getRange(10, 1, 1, 1).setBackground('#fef08a');
+  sh.getRange(10, 2, 1, 1).setBackground('#cfe2f3');
+  sh.getRange(10, 3, 1, 1).setBackground('#fef08a');
+  sh.getRange(10, 4, 1, 11).setBackground('#cfe2f3');
+  sh.getRange(10, 15, 1, 1).setBackground('#fef08a');
+
+  // 非表示P列: 現在のround_idの有効曲プルダウン元（投票数降順）
+  sh.getRange('P1').setValue('候補リスト(自動)');
+  sh.getRange('P2').setFormula(
+    '=IFERROR(ARRAYFORMULA(INDEX(SORT(FILTER({"["&Submissions!$A$2:$A&"] "&Submissions!$N$2:$N,IF(ISNUMBER(Submissions!$AB$2:$AB),Submissions!$AB$2:$AB,-1)},(Submissions!$B$2:$B=Settings!$B$2)*(Submissions!$D$2:$D="有効")),2,FALSE),0,1)),"")'
+  );
+
+  // 11〜40行目: 曲順テーブル数式を一括セット
+  const bodyFormulas = [];
+  for (let r = PROGRAM_FIRST_ROW; r <= PROGRAM_LAST_ROW; r++) {
+    bodyFormulas.push([
+      '', // A: 配置（手入力プルダウン）
+      `=IF(OR(A${r}="",C${r}=""),"",COUNTIFS($A$11:A${r},A${r},$C$11:C${r},"<>"))`, // B: 部内順
+      '', // C: 候補曲（手入力プルダウン）
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$O$2:$O,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // D: 作編曲者
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$P$2:$P,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // E: ジャンル
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$R$2:$R,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // F: 出版社
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$V$2:$V,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // G: 演奏時間
+      `=IF($Q${r}="","",IFERROR(VALUE(INDEX(Submissions!$U$2:$U,MATCH($Q${r},Submissions!$A$2:$A,0))),INDEX(Submissions!$U$2:$U,MATCH($Q${r},Submissions!$A$2:$A,0))))`, // H: グレード
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$S$2:$S,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // I: 区分
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$T$2:$T,MATCH($Q${r},Submissions!$A$2:$A,0)),0))`, // J: 概算費用
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$AB$2:$AB,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // K: 投票数
+      `=IF($Q${r}="","",IFERROR(INDEX(Submissions!$AC$2:$AC,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // L: 投票率
+      `=IF($Q${r}="","",IF(COUNTIF($Q$11:$Q$40,$Q${r})>1,"⚠️重複 ","")&IFERROR(INDEX(Submissions!$AA$2:$AA,MATCH($Q${r},Submissions!$A$2:$A,0)),""))`, // M: 過去6回/重複
+      `=IF($Q${r}="","",IFERROR(IF(INDEX(Submissions!$X$2:$X,MATCH($Q${r},Submissions!$A$2:$A,0))="","",HYPERLINK(INDEX(Submissions!$X$2:$X,MATCH($Q${r},Submissions!$A$2:$A,0)),"▶ 音源")),""))`, // N: 参考音源
+      '', // O: 編成メモ（手入力）
+      '', // P: 非表示候補リスト領域
+      `=IF(C${r}="","",IFERROR(REGEXEXTRACT(C${r},"^\\[(SUB-[A-Z0-9]+)\\]"),""))` // Q: 抽出投稿ID
+    ]);
+  }
+  sh.getRange(PROGRAM_FIRST_ROW, 1, totalRows, 15).setValues(bodyFormulas.map(row => row.slice(0, 15)));
+  sh.getRange(PROGRAM_FIRST_ROW, 17, totalRows, 1).setValues(bodyFormulas.map(row => [row[16]]));
+
+  // 入力欄の背景とデータ入力規則（プルダウン）
+  sh.getRange(PROGRAM_FIRST_ROW, 1, totalRows, 1).setBackground('#fefce8');
+  sh.getRange(PROGRAM_FIRST_ROW, 3, totalRows, 1).setBackground('#fefce8');
+  sh.getRange(PROGRAM_FIRST_ROW, 15, totalRows, 1).setBackground('#fefce8');
+
+  const partRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(PROGRAM_PARTS, true)
+    .setAllowInvalid(false)
+    .build();
+  sh.getRange(PROGRAM_FIRST_ROW, 1, totalRows, 1).setDataValidation(partRule);
+
+  const songRule = SpreadsheetApp.newDataValidation()
+    .requireValueInRange(sh.getRange('P2:P'), true)
+    .setAllowInvalid(true)
+    .build();
+  sh.getRange(PROGRAM_FIRST_ROW, 3, totalRows, 1).setDataValidation(songRule);
+
+  // 表示形式・枠線・列幅
+  sh.getRange(PROGRAM_FIRST_ROW, 2, totalRows, 1).setHorizontalAlignment('center');
+  sh.getRange(PROGRAM_FIRST_ROW, 7, totalRows, 1).setNumberFormat('[h]:mm:ss');
+  sh.getRange(PROGRAM_FIRST_ROW, 8, totalRows, 1).setHorizontalAlignment('center');
+  sh.getRange(PROGRAM_FIRST_ROW, 10, totalRows, 1).setNumberFormat('¥#,##0');
+  sh.getRange(PROGRAM_FIRST_ROW, 11, totalRows, 1).setNumberFormat('#,##0');
+  sh.getRange(PROGRAM_FIRST_ROW, 12, totalRows, 1).setNumberFormat('0.0%');
+  sh.getRange(PROGRAM_FIRST_ROW, 14, totalRows, 1).setHorizontalAlignment('center');
+  sh.getRange(10, 1, totalRows + 1, 15).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  const widths = [105, 55, 290, 170, 130, 120, 85, 70, 95, 95, 65, 65, 135, 70, 210];
+  widths.forEach((w, idx) => sh.setColumnWidth(idx + 1, w));
+  sh.setFrozenRows(10);
+  sh.hideColumns(16, 2); // P, Q列は補助列のため非表示
+
+  return sh;
+}
+
+function setupProgramSheet() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(SHEETS.SUBMISSIONS) || !ss.getSheetByName(SHEETS.SETTINGS)) {
+    ui.alert('エラー', '先に「🛠️ 初期セットアップ（新シート作成）」を実行してください。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const existing = ss.getSheetByName(SHEETS.PROGRAM);
+  if (!existing) {
+    const sh = buildProgramSheet_(ss, SHEETS.PROGRAM, '案A');
+    ss.setActiveSheet(sh);
+    ui.alert('作成完了', 'プログラム作成シート「Program」を作成しました！\n\n・A列で配置、C列プルダウンで候補曲を選ぶと、演奏時間・費用・投票数・過去6回注意が自動集計されます。\n・複数案を比較したい場合は、このメニューを再度実行するか、タブを右クリックして「コピーを作成」してください。', ui.ButtonSet.OK);
+    return;
+  }
+
+  // すでに Program がある場合は比較用の新案タブを追加
+  const labels = ['B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  let nextName = '';
+  let nextLabel = '';
+  for (let i = 0; i < labels.length; i++) {
+    const cand = `${SHEETS.PROGRAM}_案${labels[i]}`;
+    if (!ss.getSheetByName(cand)) {
+      nextName = cand;
+      nextLabel = `案${labels[i]}`;
+      break;
+    }
+  }
+  if (!nextName) {
+    nextLabel = '案' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MMdd_HHmm');
+    nextName = `${SHEETS.PROGRAM}_${nextLabel}`;
+  }
+
+  const confirm = ui.alert(
+    '新しいプログラム案シートを追加',
+    `すでに「${SHEETS.PROGRAM}」シートがあります。\n比較用に新しい案シート「${nextName}」を追加しますか？`,
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const sh = buildProgramSheet_(ss, nextName, nextLabel);
+  ss.setActiveSheet(sh);
+  ui.alert('追加完了', `比較用のプログラム案シート「${nextName}」を追加しました！`, ui.ButtonSet.OK);
+}
+
+function applyProgramToSubmissions() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getActiveSheet();
+  const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
+
+  if (!subSheet || subSheet.getLastRow() <= 1) {
+    ui.alert('エラー', '「Submissions」シートにデータがありません。', ui.ButtonSet.OK);
+    return;
+  }
+
+  // アクティブシートが Program 形式か検証
+  const hA = String(sh.getRange('A10').getDisplayValue() || '').trim();
+  const hC = String(sh.getRange('C10').getDisplayValue() || '').trim();
+  if (hA !== '配置' || !hC.includes('候補曲')) {
+    ui.alert('お知らせ', `先に反映したいプログラム案のシート（例：「${SHEETS.PROGRAM}」や「${SHEETS.PROGRAM}_案B」）を開いた状態で実行してください。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const settings = getPublicSettings_();
+  const planName = String(sh.getRange('J1').getDisplayValue() || '').trim() || sh.getName();
+  const lastRow = Math.max(sh.getLastRow(), PROGRAM_LAST_ROW);
+  const rowCount = lastRow - PROGRAM_FIRST_ROW + 1;
+  if (rowCount <= 0) {
+    ui.alert('お知らせ', 'プログラム表に曲が入力されていません。', ui.ButtonSet.OK);
+    return;
+  }
+
+  const progRows = sh.getRange(PROGRAM_FIRST_ROW, 1, rowCount, 3).getDisplayValues();
+  const planBySubId = {};
+  const planList = [];
+  const dupIds = [];
+
+  progRows.forEach(r => {
+    const part = String(r[0] || '').trim();
+    const songCell = String(r[2] || '').trim();
+    if (!PROGRAM_ADOPT_PARTS.includes(part) || !songCell) return;
+    const m = songCell.match(/^\[(SUB-[A-Z0-9]+)\]\s*(.*)$/);
+    if (!m) return;
+    const subId = m[1];
+    const title = m[2] || songCell;
+    if (planBySubId[subId]) {
+      dupIds.push(title);
+      return;
+    }
+    planBySubId[subId] = part;
+    planList.push({ subId, part, title });
+  });
+
+  if (planList.length === 0) {
+    ui.alert('お知らせ', `シート「${sh.getName()}」に採用配置（第1部 / 第2部 / 第3部 / アンコール）の曲が1曲も選ばれていません。`, ui.ButtonSet.OK);
+    return;
+  }
+  if (dupIds.length > 0) {
+    ui.alert('エラー', `同じ曲が複数回選ばれています。重複を解消してから実行してください：\n・${dupIds.join('\n・')}`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const subRows = subSheet.getDataRange().getDisplayValues().slice(1);
+  const matchedToSet = [];
+  const toClearOldAdopted = [];
+  const foundSubIds = new Set();
+
+  for (let i = 0; i < subRows.length; i++) {
+    const r = subRows[i];
+    if (String(r[1] || '').trim() !== settings.roundId) continue;
+    if (String(r[3] || '').trim() !== '有効') continue;
+
+    const subId = String(r[0] || '').trim();
+    const title = String(r[13] || '').trim();
+    const curDecision = String(r[31] || '').trim();
+
+    if (planBySubId[subId]) {
+      foundSubIds.add(subId);
+      matchedToSet.push({ rowNum: i + 2, subId, part: planBySubId[subId], title });
+    } else if (curDecision && curDecision !== '不採用' && curDecision !== '次点持越') {
+      toClearOldAdopted.push({ rowNum: i + 2, subId, oldDecision: curDecision, title });
+    }
+  }
+
+  const missingInRound = planList.filter(p => !foundSubIds.has(p.subId));
+  if (matchedToSet.length === 0) {
+    ui.alert('エラー', `現在の募集回次（${settings.roundId}）の有効な投稿に一致する曲が見つかりませんでした。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const previewLines = [
+    `シート「${sh.getName()}」（${planName}）の決定曲 ${matchedToSet.length} 曲を、Submissions（${settings.roundId}）の「採否・配置（AF列）」へ反映します。`,
+    ''
+  ];
+  matchedToSet.forEach(m => previewLines.push(`・[${m.part}] ${m.title}`));
+
+  if (toClearOldAdopted.length > 0) {
+    previewLines.push(
+      '',
+      `※今回の案に含まれない既採用曲（${toClearOldAdopted.length}曲）の AF列は空欄に戻して差し替えます（不採用・次点持越はそのまま保持）：`
+    );
+    toClearOldAdopted.slice(0, 5).forEach(c => previewLines.push(`  - ${c.title}（旧: ${c.oldDecision}）`));
+    if (toClearOldAdopted.length > 5) previewLines.push('  ほか');
+  }
+  if (missingInRound.length > 0) {
+    previewLines.push('', `⚠️ 現在回次（${settings.roundId}）の有効投稿に見つからない曲（${missingInRound.length}曲）はスキップします。`);
+  }
+  previewLines.push('', '反映してよろしいですか？（Handoff タブにも自動反映されます）');
+
+  const confirm = ui.alert('プログラム決定の反映確認', previewLines.join('\n'), ui.ButtonSet.YES_NO);
+  if (confirm !== ui.Button.YES) return;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    matchedToSet.forEach(m => {
+      subSheet.getRange(m.rowNum, 32).setValue(m.part);
+    });
+    toClearOldAdopted.forEach(c => {
+      subSheet.getRange(c.rowNum, 32).setValue('');
+    });
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  const doneMsg = [
+    `「${sh.getName()}」の ${matchedToSet.length} 曲を Submissions の「採否・配置（AF列）」へ反映しました！`,
+    toClearOldAdopted.length > 0 ? `（既採用の差し替えクリア：${toClearOldAdopted.length}曲）` : '',
+    '',
+    'Handoff タブを開くと、決定曲が楽譜係向けに自動抽出されています。'
+  ].filter(Boolean).join('\n');
+  ui.alert('反映完了', doneMsg, ui.ButtonSet.OK);
 }
 
 // ==========================================

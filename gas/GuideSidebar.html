@@ -257,7 +257,7 @@
     <h1 id="roundNameTitle" class="round-title">選曲システム 運用フロー</h1>
     <div class="progress-row">
       <span>進捗状況</span>
-      <strong id="progressText">0 / 12 完了</strong>
+      <strong id="progressText">0 / 13 完了</strong>
     </div>
     <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
     <div class="save-status">
@@ -372,18 +372,26 @@
   <!-- STEP 4 -->
   <div class="step-card s4">
     <div class="step-header">
-      <span class="step-title">STEP 4｜選考・楽譜係への引き継ぎ</span>
+      <span class="step-title">STEP 4｜プログラム編成・選考・引き継ぎ</span>
     </div>
     <div class="sheet-links">
+      <button type="button" class="sheet-btn" onclick="openSheet('Program')">Programを開く</button>
       <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
       <button type="button" class="sheet-btn" onclick="openSheet('Handoff')">Handoffを開く</button>
     </div>
     <div class="task-list">
       <label class="task-item">
+        <input type="checkbox" data-step="s4_program">
+        <span class="task-text">
+          Program タブで曲順・演奏時間・予算をシミュレーションする
+          <span class="task-sub"><span class="menu-tag">🎼 プログラム作成シート(Program)を作成・案を追加</span> で案B等も比較可 → 決定後 <span class="menu-tag">✅ 現在のProgram案をSubmissions(採否・配置)へ反映</span></span>
+        </span>
+      </label>
+      <label class="task-item">
         <input type="checkbox" data-step="s4_review">
         <span class="task-text">
-          Submissions の黄列（AB〜AI列）で採否・持越しを記入する
-          <span class="task-sub">AD:次回持越 / AF:採否・配置（第1部・第2部・アンコール・不採用・次点持越） / AG〜AI:確定区分・費用・メモ</span>
+          Submissions の黄列（AB〜AI列）で持越し・確定費用・メモを記入する
+          <span class="task-sub">AD:次回持越 / AF:採否・配置 / AG〜AI:確定区分・費用・楽譜係メモ</span>
         </span>
       </label>
       <label class="task-item">

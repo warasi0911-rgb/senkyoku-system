@@ -452,8 +452,213 @@ function extractSpreadsheetId_(input) {
   return m ? m[1] : s;
 }
 
+function secondsToHhMmSs_(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  if (total === 0) return '';
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+function normalizeOwnedMatchKey_(str) {
+  let s = String(str || '').normalize('NFKC').trim().toLowerCase();
+  s = s.replace(/[「」『』"'“”‘’]/g, '');
+  s = s.replace(/[〜～~]/g, '~');
+  s = s.replace(/[\s\u3000]+/g, '');
+  return s;
+}
+
+function cleanOwnedBaseTitle_(raw) {
+  let s = String(raw || '').trim();
+  s = s.replace(/[\s　・：:／/～~-]+$/g, '').trim();
+  s = s.replace(/[（(]\s*(?:全曲|全楽章|全\d+楽章|フル|スコアのみ)\s*[)）]$/i, '').trim();
+  if (s.length >= 4 && /より$/.test(s)) {
+    s = s.replace(/より$/, '').trim();
+  }
+  return s.replace(/[\s　・：:／/～~-]+$/g, '').trim();
+}
+
+function parseOwnedSuiteInfo_(rawTitle) {
+  const s = String(rawTitle || '').trim();
+  if (!s) return { baseTitle: '', matchBase: '', partLabel: '', kind: '' };
+
+  // 1) パート譜・スコア分冊（例: タンツィー～３つのロシア舞曲（金管・弦・打楽器・スコア） / （木管・））
+  const splitMatch = s.match(/^(.+?)\s*[（(]\s*([^()（）]*(?:木管|金管|打楽器|パーカッション|弦|スコア|パート譜|分冊|その[0-9０-９①-⑩]|vol\.?\s*\d|上巻|下巻)[^()（）]*)\s*[)）]$/i);
+  if (splitMatch && splitMatch[1].trim().length >= 2) {
+    const baseTitle = cleanOwnedBaseTitle_(splitMatch[1]);
+    return {
+      baseTitle,
+      matchBase: normalizeOwnedMatchKey_(baseTitle),
+      partLabel: splitMatch[2].trim(),
+      kind: 'score_split'
+    };
+  }
+
+  // 2) 全角ローマ数字（Ⅰ〜Ⅹ）による楽章分割（例: 神曲　Ⅰ.地獄篇 / イーストコーストの風景より　Ⅰシェルターアイランド）
+  const romanUniMatch = s.match(/^(.+?)[\s　・：:／/～~-]+([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ](?:.*))$/);
+  if (romanUniMatch && romanUniMatch[1].trim().length >= 2) {
+    const baseTitle = cleanOwnedBaseTitle_(romanUniMatch[1]);
+    return {
+      baseTitle,
+      matchBase: normalizeOwnedMatchKey_(baseTitle),
+      partLabel: romanUniMatch[2].trim(),
+      kind: 'movement'
+    };
+  }
+
+  // 3) 半角ローマ数字（I., II., III., IV. 等）による楽章分割
+  const romanAscMatch = s.match(/^(.+?)[\s　・：:／/]+((?:VIII|VII|VI|IV|IX|III|II|I|V|X)(?:\s*[.．、:：・-]\s*.*|[\s　]+.*))$/);
+  if (romanAscMatch && romanAscMatch[1].trim().length >= 2) {
+    const baseTitle = cleanOwnedBaseTitle_(romanAscMatch[1]);
+    return {
+      baseTitle,
+      matchBase: normalizeOwnedMatchKey_(baseTitle),
+      partLabel: romanAscMatch[2].trim(),
+      kind: 'movement'
+    };
+  }
+
+  // 4) 日本語・英語の楽章／パート表記（例: 第1楽章, 第2曲, 1楽章, Part 1, パート2, Mov.1, No.1, ①）
+  const movMatch = s.match(/^(.+?)(?:[\s　・：:／/～~]+|(?<=[」』）)])[\s　]*)((?:第\s*[0-9０-９一二三四五六七八九十ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\s*(?:楽章|曲|部|場|幕)|[0-9０-９]+\s*楽章|(?:Part|パート|Mov\.?|Movement|No\.?)\s*[0-9０-９ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX]+|[①②③④⑤⑥⑦⑧⑨⑩]).*)$/i);
+  if (movMatch && movMatch[1].trim().length >= 2) {
+    const baseTitle = cleanOwnedBaseTitle_(movMatch[1]);
+    return {
+      baseTitle,
+      matchBase: normalizeOwnedMatchKey_(baseTitle),
+      partLabel: movMatch[2].trim(),
+      kind: 'movement'
+    };
+  }
+
+  return { baseTitle: '', matchBase: '', partLabel: '', kind: '' };
+}
+
+function summarizeOwnedGrades_(items) {
+  const raw = [];
+  const nums = [];
+  items.forEach(o => {
+    const g = String(o.grade || '').trim();
+    if (!g || raw.includes(g)) return;
+    raw.push(g);
+    const m = g.normalize('NFKC').match(/^(\d+(?:\.\d+)?)$/);
+    if (m) nums.push(parseFloat(m[1]));
+  });
+  if (raw.length === 0) return '';
+  if (raw.length === 1) return raw[0];
+  if (nums.length === raw.length) {
+    const mn = Math.min.apply(null, nums);
+    const mx = Math.max.apply(null, nums);
+    return mn === mx ? String(mn) : `${mn}〜${mx}`;
+  }
+  return raw[0];
+}
+
+function buildOwnedGroups_(ownedList) {
+  // ベース曲名ごとに候補を集める（作編曲者が明確に異なる別曲は分ける）
+  const buckets = [];
+  const bucketIndexByBase = {};
+
+  ownedList.forEach((o, idx) => {
+    const baseKey = o.matchBaseJa || o.matchBaseEn;
+    if (!baseKey || baseKey.length < 2) return;
+    const compNorm = normalizeText_(o.composer || '');
+
+    if (!bucketIndexByBase[baseKey]) bucketIndexByBase[baseKey] = [];
+    let target = null;
+    for (const bi of bucketIndexByBase[baseKey]) {
+      const b = buckets[bi];
+      if (!compNorm || !b.compNorm || b.compNorm === compNorm) {
+        target = b;
+        if (!b.compNorm && compNorm) b.compNorm = compNorm;
+        break;
+      }
+    }
+    if (!target) {
+      target = {
+        baseKey,
+        compNorm,
+        items: [],
+        indices: []
+      };
+      bucketIndexByBase[baseKey].push(buckets.length);
+      buckets.push(target);
+    }
+    target.items.push(o);
+    target.indices.push(idx);
+  });
+
+  const groups = [];
+  buckets.forEach(b => {
+    if (b.items.length < 2) return;
+    const items = b.items;
+    const splitCnt = items.filter(o => (o.groupKindJa || o.groupKindEn) === 'score_split').length;
+    const kind = splitCnt >= Math.ceil(items.length / 2) ? 'score_split' : 'movement';
+
+    const titleJa = (items.find(o => o.baseTitleJa) || {}).baseTitleJa || '';
+    const titleEn = (items.find(o => o.baseTitleEn) || {}).baseTitleEn || '';
+    const title = titleJa || titleEn;
+    const composer = (items.find(o => o.composer) || {}).composer || '';
+    const publisher = (items.find(o => o.publisher) || {}).publisher || '';
+    const category = (items.find(o => o.category) || {}).category || '';
+    const grade = summarizeOwnedGrades_(items);
+
+    const noList = [];
+    items.forEach(o => {
+      if (o.no && !noList.includes(o.no)) noList.push(o.no);
+    });
+    const ownedNo = noList.join(', ');
+
+    const secs = items.map(o => durationToSeconds_(o.duration));
+    const validSecs = secs.filter(v => v > 0);
+    let duration = '';
+    let missingDurNote = '';
+    if (validSecs.length > 0) {
+      if (kind === 'movement') {
+        const totalSec = validSecs.reduce((a, c) => a + c, 0);
+        duration = secondsToHhMmSs_(totalSec);
+        if (validSecs.length < items.length) missingDurNote = '※一部楽章の時間未記入';
+      } else {
+        duration = secondsToHhMmSs_(Math.max.apply(null, validSecs));
+      }
+    }
+
+    const partsText = items.map(o => {
+      const label = o.partLabelJa || o.partLabelEn || o.titleJa || o.titleEn;
+      const meta = [o.no ? `NO.${o.no}` : '', kind === 'movement' && o.duration ? o.duration : ''].filter(Boolean).join(', ');
+      return meta ? `${label}(${meta})` : label;
+    }).join(' / ');
+
+    const headTag = kind === 'movement'
+      ? `【全${items.length}楽章・所蔵まとめ】`
+      : `【分冊${items.length}件・所蔵まとめ】`;
+    const remarks = [headTag + partsText, missingDurNote].filter(Boolean).join(' ');
+
+    groups.push({
+      kind,
+      title,
+      titleEn: titleJa ? titleEn : '',
+      matchBaseJa: titleJa ? normalizeOwnedMatchKey_(titleJa) : '',
+      matchBaseEn: titleEn ? normalizeOwnedMatchKey_(titleEn) : '',
+      composer,
+      publisher,
+      category,
+      grade,
+      duration,
+      ownedNo,
+      remarks,
+      count: items.length,
+      searchText: items.map(o => [o.titleJa, o.titleEn, o.no, o.remarks].filter(Boolean).join(' ')).join(' '),
+      items
+    });
+  });
+
+  return groups;
+}
+
 function getOwnedScores_() {
-  const cached = getChunkedCache_('owned_scores');
+  const cached = getChunkedCache_('owned_scores_v2');
   if (cached) return cached;
 
   const s = getSettingsRaw_();
@@ -505,12 +710,25 @@ function getOwnedScores_() {
     const rawGenre = cGenre >= 0 ? String(r[cGenre] || '').trim() : '';
     const category = rawGenre === '映画音楽' ? '映画・ミュージカル音楽' : rawGenre;
 
+    const suiteJa = parseOwnedSuiteInfo_(titleJa);
+    const suiteEn = parseOwnedSuiteInfo_(titleEn);
+
     list.push({
       no: cNo >= 0 ? String(r[cNo] || '').trim() : '',
       titleJa,
       titleEn,
       normJa: normalizeText_(titleJa),
       normEn: normalizeText_(titleEn),
+      matchJa: normalizeOwnedMatchKey_(titleJa),
+      matchEn: normalizeOwnedMatchKey_(titleEn),
+      baseTitleJa: suiteJa.baseTitle,
+      matchBaseJa: suiteJa.matchBase,
+      partLabelJa: suiteJa.partLabel,
+      groupKindJa: suiteJa.kind,
+      baseTitleEn: suiteEn.baseTitle,
+      matchBaseEn: suiteEn.matchBase,
+      partLabelEn: suiteEn.partLabel,
+      groupKindEn: suiteEn.kind,
       composer: arr ? (comp ? `${comp} / 編曲: ${arr}` : `編曲: ${arr}`) : comp,
       publisher: cPub >= 0 ? String(r[cPub] || '').trim() : '',
       duration: cDur >= 0 ? formatDuration_(r[cDur]) : '',
@@ -520,17 +738,62 @@ function getOwnedScores_() {
     });
   }
 
-  putChunkedCache_('owned_scores', list, 600);
+  putChunkedCache_('owned_scores_v2', list, 600);
   return list;
 }
 
 function findOwnedMatches_(ownedList, title) {
   const nt = normalizeText_(title);
-  if (!nt || nt.length < 2) return [];
-  return ownedList
-    .filter(o => (o.normJa && o.normJa === nt) || (o.normEn && o.normEn === nt))
-    .slice(0, 3)
-    .map(o => ({ no: o.no, titleJa: o.titleJa, titleEn: o.titleEn, composer: o.composer, publisher: o.publisher, duration: o.duration, grade: o.grade, category: o.category, remarks: o.remarks }));
+  const mk = normalizeOwnedMatchKey_(title);
+  const cleaned = cleanOwnedBaseTitle_(title);
+  const parsed = parseOwnedSuiteInfo_(title);
+  const keys = new Set([nt, mk, normalizeOwnedMatchKey_(cleaned), parsed.matchBase].filter(k => k && k.length >= 2));
+  if (keys.size === 0) return [];
+
+  const exactHits = [];
+  const baseHits = [];
+  const seen = new Set();
+  const pushHit = (arr, o, idx) => {
+    if (seen.has(idx)) return;
+    seen.add(idx);
+    arr.push(o);
+  };
+
+  ownedList.forEach((o, idx) => {
+    const oExact = [o.normJa, o.normEn, o.matchJa, o.matchEn].filter(Boolean);
+    if (oExact.some(k => keys.has(k))) {
+      pushHit(exactHits, o, idx);
+      return;
+    }
+    const oBase = [o.matchBaseJa, o.matchBaseEn].filter(k => k && k.length >= 2);
+    if (oBase.some(k => keys.has(k))) {
+      pushHit(baseHits, o, idx);
+      return;
+    }
+    // 5文字以上の明確なタイトルは部分一致（例: 「交響組曲イーストコーストの風景」等）でも救済
+    const longInputKeys = [...keys].filter(k => k.length >= 5);
+    if (longInputKeys.length > 0 && oBase.some(bk => bk.length >= 5 && longInputKeys.some(ik => ik.includes(bk) || bk.includes(ik)))) {
+      pushHit(baseHits, o, idx);
+    }
+  });
+
+  const combined = exactHits.length > 0 ? exactHits : baseHits;
+  return combined
+    .slice(0, 8)
+    .map(o => ({
+      no: o.no,
+      titleJa: o.titleJa,
+      titleEn: o.titleEn,
+      baseTitleJa: o.baseTitleJa || '',
+      partLabelJa: o.partLabelJa || '',
+      groupKindJa: o.groupKindJa || '',
+      composer: o.composer,
+      publisher: o.publisher,
+      duration: o.duration,
+      grade: o.grade,
+      category: o.category,
+      remarks: o.remarks
+    }));
 }
 
 function isMemberSummaryOrNumericRow_(part, name) {
@@ -646,7 +909,7 @@ function getChunkedCache_(baseKey) {
 
 function clearAllCaches_() {
   const cache = CacheService.getScriptCache();
-  const bases = ['public_list', 'songs_master', 'owned_scores', 'members_list', 'members_list_v2', 'program_public'];
+  const bases = ['public_list', 'songs_master', 'songs_master_v2', 'owned_scores', 'owned_scores_v2', 'members_list', 'members_list_v2', 'program_public'];
   const keys = [];
   bases.forEach(b => {
     keys.push(b + '_meta');
@@ -728,18 +991,20 @@ function getPublicListData_() {
 }
 
 function getSongsMasterData_() {
-  const cached = getChunkedCache_('songs_master');
+  const cached = getChunkedCache_('songs_master_v2');
   if (cached) return cached;
 
   const settings = getPublicSettings_();
   const recent = getRecentHistoryMap_(settings.excludeRecentN);
   const ownedList = getOwnedScores_();
+  const ownedGroups = buildOwnedGroups_(ownedList);
   const sg = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SONGS);
 
   const usedOwnedIdx = new Set();
+  const usedGroupIdx = new Set();
   const catalog = [];
 
-  // 1) Songsを軸に、邦題/英題が一致する所蔵楽譜を自動合体
+  // 1) Songsを軸に、邦題/英題が一致する所蔵楽譜（単曲または組曲・分冊グループ）を自動合体
   if (sg && sg.getLastRow() > 1) {
     const rows = sg.getDataRange().getDisplayValues().slice(1);
     rows.forEach(r => {
@@ -747,15 +1012,29 @@ function getSongsMasterData_() {
       const title = String(r[1] || '').trim();
       if (!title) return;
       const nt = normalizeText_(title);
+      const mk = normalizeOwnedMatchKey_(cleanOwnedBaseTitle_(title));
 
       const hitIndices = [];
       ownedList.forEach((o, oi) => {
-        if ((o.normJa && o.normJa === nt) || (o.normEn && o.normEn === nt)) {
+        if ((o.normJa && o.normJa === nt) || (o.normEn && o.normEn === nt) || (o.matchJa && o.matchJa === mk)) {
           hitIndices.push(oi);
           usedOwnedIdx.add(oi);
         }
       });
       const owned = hitIndices.length > 0 ? ownedList[hitIndices[0]] : null;
+
+      // 単曲一致が無ければ、楽章・分冊まとめグループと照合
+      let matchedGroup = null;
+      if (!owned) {
+        for (let gi = 0; gi < ownedGroups.length; gi++) {
+          const g = ownedGroups[gi];
+          if ((g.matchBaseJa && g.matchBaseJa === mk) || (g.matchBaseEn && g.matchBaseEn === mk)) {
+            matchedGroup = g;
+            usedGroupIdx.add(gi);
+            break;
+          }
+        }
+      }
 
       const sComp = String(r[3] || '').trim();
       const sCatRaw = String(r[4] || '').trim();
@@ -769,30 +1048,35 @@ function getSongsMasterData_() {
       const sYt = String(r[11] || '').trim();
       const sUrl = String(r[12] || '').trim();
       const lastRound = String(r[13] || '').trim();
-      const recentLabel = findRecentLabel_(recent, songId, title, owned ? [owned.titleEn] : []);
+      const ownedSource = owned || matchedGroup;
+      const recentLabel = findRecentLabel_(recent, songId, title, ownedSource ? [ownedSource.titleEn] : []);
 
-      const ownedComp = owned ? owned.composer : '';
-      const composerDiffers = !!(owned && sComp && ownedComp && normalizeText_(sComp) !== normalizeText_(ownedComp));
+      const ownedComp = ownedSource ? ownedSource.composer : '';
+      const composerDiffers = !!(ownedSource && sComp && ownedComp && normalizeText_(sComp) !== normalizeText_(ownedComp));
 
       catalog.push({
-        source: owned ? 'both' : 'song',
+        source: ownedSource ? 'both' : 'song',
         songId,
         title,
-        titleEn: owned ? owned.titleEn : '',
+        titleEn: ownedSource ? ownedSource.titleEn : '',
         composer: sComp || ownedComp,
         ownedComposer: composerDiffers ? ownedComp : '',
-        category: sCat || (owned ? owned.category : ''),
-        publisher: sPub || (owned ? owned.publisher : ''),
-        salesType: owned ? '所蔵（既存）' : (sSales || '購入'),
-        estimatedPrice: owned ? 0 : sPrice,
-        grade: sGrade || (owned ? owned.grade : ''),
-        duration: sDur || (owned ? owned.duration : ''),
+        category: sCat || (ownedSource ? ownedSource.category : ''),
+        publisher: sPub || (ownedSource ? ownedSource.publisher : ''),
+        salesType: ownedSource ? '所蔵（既存）' : (sSales || '購入'),
+        estimatedPrice: ownedSource ? 0 : sPrice,
+        grade: sGrade || (ownedSource ? ownedSource.grade : ''),
+        duration: sDur || (ownedSource ? ownedSource.duration : ''),
         formation: sForm,
         youtubeUrl: sYt,
         publisherUrl: sUrl,
-        ownedNo: owned ? owned.no : '',
-        ownedRemarks: owned ? owned.remarks : '',
-        ownedCount: hitIndices.length,
+        ownedNo: owned ? owned.no : (matchedGroup ? matchedGroup.ownedNo : ''),
+        ownedRemarks: owned ? owned.remarks : (matchedGroup ? matchedGroup.remarks : ''),
+        ownedCount: owned ? hitIndices.length : (matchedGroup ? matchedGroup.count : 0),
+        isOwnedGroup: !!matchedGroup,
+        ownedGroupKind: matchedGroup ? matchedGroup.kind : '',
+        ownedGroupCount: matchedGroup ? matchedGroup.count : 0,
+        searchText: matchedGroup ? matchedGroup.searchText : '',
         hasDetails: !!(sForm && sYt),
         lastRound,
         recentConcert: recentLabel
@@ -800,7 +1084,40 @@ function getSongsMasterData_() {
     });
   }
 
-  // 2) Songsにまだ無い所蔵楽譜を追加
+  // 2) Songsにまだ無い「楽章まとめ／分冊まとめ」所蔵グループを追加
+  ownedGroups.forEach((g, gi) => {
+    if (usedGroupIdx.has(gi)) return;
+    const recentLabel = findRecentLabel_(recent, '', g.title, [g.titleEn]);
+    catalog.push({
+      source: 'owned',
+      songId: '',
+      title: g.title,
+      titleEn: g.titleEn,
+      composer: g.composer,
+      ownedComposer: '',
+      category: g.category,
+      publisher: g.publisher,
+      salesType: '所蔵（既存）',
+      estimatedPrice: 0,
+      grade: g.grade,
+      duration: g.duration,
+      formation: '',
+      youtubeUrl: '',
+      publisherUrl: '',
+      ownedNo: g.ownedNo,
+      ownedRemarks: g.remarks,
+      ownedCount: g.count,
+      isOwnedGroup: true,
+      ownedGroupKind: g.kind,
+      ownedGroupCount: g.count,
+      searchText: g.searchText,
+      hasDetails: false,
+      lastRound: '',
+      recentConcert: recentLabel
+    });
+  });
+
+  // 3) Songsにまだ無い所蔵楽譜（単曲・単楽章）を追加
   ownedList.forEach((o, oi) => {
     if (usedOwnedIdx.has(oi)) return;
     const displayTitle = o.titleJa || o.titleEn;
@@ -824,14 +1141,23 @@ function getSongsMasterData_() {
       ownedNo: o.no,
       ownedRemarks: o.remarks,
       ownedCount: 1,
+      isOwnedGroup: false,
+      ownedGroupKind: '',
+      ownedGroupCount: 0,
+      searchText: '',
       hasDetails: false,
       lastRound: '',
       recentConcert: recentLabel
     });
   });
 
-  // 並び順：所蔵(完全版) → 所蔵(要補完) → 過去投稿(未所蔵) → 五十音順
-  const rank = x => x.source === 'both' ? (x.hasDetails ? 0 : 1) : (x.source === 'owned' ? 1 : 2);
+  // 並び順：所蔵(完全版) → 所蔵(組曲/分冊まとめ) → 所蔵(単曲・単楽章) → 過去投稿(未所蔵) → 五十音順
+  const rank = x => {
+    if (x.source === 'both' && x.hasDetails) return 0;
+    if (x.isOwnedGroup) return 1;
+    if (x.source === 'both' || x.source === 'owned') return 2;
+    return 3;
+  };
   catalog.sort((a, b) => {
     const rDiff = rank(a) - rank(b);
     if (rDiff !== 0) return rDiff;
@@ -839,7 +1165,7 @@ function getSongsMasterData_() {
   });
 
   const payload = { songs: catalog };
-  putChunkedCache_('songs_master', payload, 300);
+  putChunkedCache_('songs_master_v2', payload, 300);
   return payload;
 }
 

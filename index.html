@@ -395,6 +395,66 @@
     }
   }
 
+  function normOwnedKey(s) {
+    return String(s || '').normalize('NFKC').trim().toLowerCase()
+      .replace(/[「」『』"'“”‘’]/g, '')
+      .replace(/[〜～~]/g, '~')
+      .replace(/[\s\u3000]+/g, '');
+  }
+
+  function cleanOwnedBaseClient(raw) {
+    let s = String(raw || '').trim();
+    s = s.replace(/[\s　・：:／/～~-]+$/g, '').trim();
+    s = s.replace(/[（(]\s*(?:全曲|全楽章|全\d+楽章|フル|スコアのみ)\s*[)）]$/i, '').trim();
+    if (s.length >= 4 && /より$/.test(s)) s = s.replace(/より$/, '').trim();
+    return s.replace(/[\s　・：:／/～~-]+$/g, '').trim();
+  }
+
+  function durToSecClient(d) {
+    const p = String(d || '').trim().split(':').map(n => parseInt(n, 10) || 0);
+    if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+    if (p.length === 2) return p[0] * 60 + p[1];
+    return 0;
+  }
+
+  function secToHhMmSsClient(sec) {
+    const total = Math.max(0, Math.round(Number(sec) || 0));
+    if (total === 0) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function findOwnedMatchesClient(title) {
+    const list = Array.isArray(bootData.ownedScores) ? bootData.ownedScores : [];
+    const nTitle = norm(title);
+    const mk = normOwnedKey(title);
+    const cleanedKey = normOwnedKey(cleanOwnedBaseClient(title));
+    const keys = new Set([nTitle, mk, cleanedKey].filter(k => k && k.length >= 2));
+    if (keys.size === 0 || list.length === 0) return { hits: [], matchType: '' };
+
+    const exact = [];
+    const base = [];
+    const seen = new Set();
+    const push = (arr, o, idx) => { if (!seen.has(idx)) { seen.add(idx); arr.push(o); } };
+
+    list.forEach((o, idx) => {
+      const oExact = [o.normJa, o.normEn, o.matchJa, o.matchEn].filter(Boolean);
+      if (oExact.some(k => keys.has(k))) { push(exact, o, idx); return; }
+      const oBase = [o.matchBaseJa, o.matchBaseEn].filter(k => k && k.length >= 2);
+      if (oBase.some(k => keys.has(k))) { push(base, o, idx); return; }
+      const longKeys = [...keys].filter(k => k.length >= 5);
+      if (longKeys.length > 0 && oBase.some(bk => bk.length >= 5 && longKeys.some(ik => ik.includes(bk) || bk.includes(ik)))) {
+        push(base, o, idx);
+      }
+    });
+
+    if (exact.length > 0) return { hits: exact, matchType: 'exact' };
+    return { hits: base, matchType: base.length > 0 ? 'base' : '' };
+  }
+
   function applyOwnedToRow(rowDiv, o) {
     rowDiv.querySelector('.song-sales-type').value = '所蔵（既存）';
     syncPriceLock(rowDiv);
@@ -413,6 +473,51 @@
     checkRowWarnings(rowDiv);
   }
 
+  function applyOwnedGroupToRow(rowDiv, hits) {
+    if (!hits || hits.length === 0) return;
+    if (hits.length === 1) return applyOwnedToRow(rowDiv, hits[0]);
+    const splitCnt = hits.filter(o => (o.groupKindJa || o.groupKindEn) === 'score_split').length;
+    const kind = splitCnt >= Math.ceil(hits.length / 2) ? 'score_split' : 'movement';
+    const first = hits[0];
+
+    rowDiv.querySelector('.song-sales-type').value = '所蔵（既存）';
+    syncPriceLock(rowDiv);
+    const comp = (hits.find(o => o.composer) || {}).composer || '';
+    const pub = (hits.find(o => o.publisher) || {}).publisher || '';
+    const grade = (hits.find(o => o.grade) || {}).grade || '';
+    const cat = (hits.find(o => o.category && VALID_CATS.includes(o.category)) || {}).category || '';
+    if (!rowDiv.querySelector('.song-composer').value.trim() && comp) rowDiv.querySelector('.song-composer').value = comp;
+    if (!rowDiv.querySelector('.song-publisher').value.trim() && pub) rowDiv.querySelector('.song-publisher').value = pub;
+    if (!rowDiv.querySelector('.song-grade').value.trim() && grade) rowDiv.querySelector('.song-grade').value = grade;
+    if (cat) rowDiv.querySelector('.song-category').value = cat;
+
+    if (!rowDiv.querySelector('.song-duration').value.trim()) {
+      const secs = hits.map(o => durToSecClient(o.duration)).filter(v => v > 0);
+      if (secs.length > 0) {
+        const calcSec = kind === 'movement' ? secs.reduce((a, b) => a + b, 0) : Math.max(...secs);
+        rowDiv.querySelector('.song-duration').value = secToHhMmSsClient(calcSec);
+      }
+    }
+
+    const noList = [...new Set(hits.map(o => o.no).filter(Boolean))];
+    const partsText = hits.map(o => {
+      const label = o.partLabelJa || o.partLabelEn || o.titleJa || o.titleEn;
+      const meta = [o.no ? `NO.${o.no}` : '', kind === 'movement' && o.duration ? o.duration : ''].filter(Boolean).join(', ');
+      return meta ? `${label}(${meta})` : label;
+    }).join(' / ');
+    const headTag = kind === 'movement' ? `【全${hits.length}楽章・所蔵まとめ】` : `【分冊${hits.length}件・所蔵まとめ】`;
+    const noTag = noList.length > 0 ? `【所蔵NO.${noList.join(', ')}】` : '';
+    const noteBlock = [noTag, headTag + partsText].filter(Boolean).join(' ');
+
+    const remEl = rowDiv.querySelector('.song-remarks');
+    if (noteBlock && !remEl.value.includes(headTag)) {
+      remEl.value = (noteBlock + (remEl.value ? '\n' + remEl.value : '')).trim();
+    }
+    pendingRequestId = "";
+    saveDraft();
+    checkRowWarnings(rowDiv);
+  }
+
   function checkRowWarnings(rowDiv) {
     const title = rowDiv.querySelector('.song-title').value.trim();
     const songId = rowDiv.querySelector('.song-id').value.trim();
@@ -420,22 +525,40 @@
     const nTitle = norm(title);
 
     const ownedEl = rowDiv.querySelector('.owned-warning');
-    const ownedHits = (nTitle.length >= 2 && Array.isArray(bootData.ownedScores))
-      ? bootData.ownedScores.filter(o => (o.normJa && o.normJa === nTitle) || (o.normEn && o.normEn === nTitle))
-      : [];
+    const { hits: ownedHits, matchType } = findOwnedMatchesClient(title);
 
     if (ownedHits.length > 0 && salesType !== '所蔵（既存）' && salesType !== '個人所有') {
       const top = ownedHits[0];
-      ownedEl.innerHTML = `
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            ✅ <strong>楽団の所蔵楽譜に該当候補があります</strong>：${esc(top.no ? `[NO.${top.no}] ` : '')}${esc(top.titleJa || top.titleEn)}${top.composer ? ` ／ ${esc(top.composer)}` : ''}${top.publisher ? ` ／ ${esc(top.publisher)}` : ''}${ownedHits.length > 1 ? `（他${ownedHits.length - 1}件）` : ''}
-            <div class="font-normal text-[11px] text-emerald-700">同じアレンジ・編成であれば費用0円で演奏できます。</div>
+      const isGroupedHit = ownedHits.length >= 2 && (matchType === 'base' || ownedHits.some(o => o.groupKindJa || o.groupKindEn));
+      if (isGroupedHit) {
+        const splitCnt = ownedHits.filter(o => (o.groupKindJa || o.groupKindEn) === 'score_split').length;
+        const kindLabel = splitCnt >= Math.ceil(ownedHits.length / 2) ? '分冊データ' : '楽章別データ';
+        const baseName = top.baseTitleJa || top.baseTitleEn || top.titleJa || top.titleEn;
+        const noList = [...new Set(ownedHits.map(o => o.no).filter(Boolean))];
+        const partPreview = ownedHits.slice(0, 5).map(o => o.partLabelJa || o.partLabelEn || o.titleJa || o.titleEn).join(' ／ ') + (ownedHits.length > 5 ? ` 他${ownedHits.length - 5}件` : '');
+        ownedEl.innerHTML = `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              ✅ <strong>楽団の所蔵楽譜に${kindLabel}があります（全${ownedHits.length}件）</strong>：${noList.length ? `[NO.${esc(noList.join(', '))}] ` : ''}${esc(baseName)}${top.composer ? ` ／ ${esc(top.composer)}` : ''}
+              <div class="font-normal text-[11px] text-emerald-800 mt-0.5">内訳：${esc(partPreview)}</div>
+              <div class="font-normal text-[11px] text-emerald-700">同じアレンジ・編成であれば費用0円で演奏できます（適用すると全件の所蔵NO.を備考へ記録します）。</div>
+            </div>
+            <button type="button" class="apply-owned-btn shrink-0 bg-emerald-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition">所蔵（既存）・0円をまとめて適用</button>
           </div>
-          <button type="button" class="apply-owned-btn shrink-0 bg-emerald-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition">所蔵（既存）・0円を適用</button>
-        </div>
-      `;
-      ownedEl.querySelector('.apply-owned-btn').addEventListener('click', () => applyOwnedToRow(rowDiv, top));
+        `;
+        ownedEl.querySelector('.apply-owned-btn').addEventListener('click', () => applyOwnedGroupToRow(rowDiv, ownedHits));
+      } else {
+        ownedEl.innerHTML = `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              ✅ <strong>楽団の所蔵楽譜に該当候補があります</strong>：${esc(top.no ? `[NO.${top.no}] ` : '')}${esc(top.titleJa || top.titleEn)}${top.composer ? ` ／ ${esc(top.composer)}` : ''}${top.publisher ? ` ／ ${esc(top.publisher)}` : ''}${ownedHits.length > 1 ? `（他${ownedHits.length - 1}件）` : ''}
+              <div class="font-normal text-[11px] text-emerald-700">同じアレンジ・編成であれば費用0円で演奏できます。</div>
+            </div>
+            <button type="button" class="apply-owned-btn shrink-0 bg-emerald-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-emerald-700 transition">所蔵（既存）・0円を適用</button>
+          </div>
+        `;
+        ownedEl.querySelector('.apply-owned-btn').addEventListener('click', () => applyOwnedToRow(rowDiv, top));
+      }
       ownedEl.classList.remove('hidden');
     } else {
       ownedEl.classList.add('hidden');
@@ -748,7 +871,7 @@
       if (modalMode === 'owned' && s.source === 'song') return false;
       if (modalMode === 'complete' && !s.hasDetails) return false;
       if (!kw) return true;
-      return [s.title, s.titleEn, s.composer, s.ownedComposer, s.publisher, s.category, s.ownedNo, s.ownedRemarks]
+      return [s.title, s.titleEn, s.composer, s.ownedComposer, s.publisher, s.category, s.ownedNo, s.ownedRemarks, s.searchText]
         .some(v => String(v || '').toLowerCase().includes(kw));
     });
 
@@ -773,10 +896,17 @@
 
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = "w-full text-left p-3 border rounded-lg hover:bg-indigo-50 transition";
+      card.className = s.isOwnedGroup
+        ? "w-full text-left p-3 border-2 border-emerald-300 bg-emerald-50/40 rounded-lg hover:bg-emerald-50 transition"
+        : "w-full text-left p-3 border rounded-lg hover:bg-indigo-50 transition";
+      const ownedBadge = s.isOwnedGroup
+        ? (s.ownedGroupKind === 'score_split'
+            ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">📦 分冊${s.ownedGroupCount}件まとめ（所蔵・0円）</span>`
+            : `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">🎼 全${s.ownedGroupCount}楽章まとめ（所蔵・0円）</span>`)
+        : (isOwned ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">📦 所蔵${s.ownedNo ? ' NO.' + esc(s.ownedNo) : ''}（0円）</span>` : '');
       card.innerHTML = `
         <div class="flex flex-wrap items-center gap-1.5">
-          ${isOwned ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">📦 所蔵${s.ownedNo ? ' NO.' + esc(s.ownedNo) : ''}（0円）</span>` : ''}
+          ${ownedBadge}
           <span class="font-bold text-sm text-gray-900">${esc(s.title)}</span>
           ${s.titleEn ? `<span class="text-xs text-gray-500">(${esc(s.titleEn)})</span>` : ''}
           ${s.hasDetails ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">🎵 編成・音源あり</span>` : `<span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">編成・音源は要補完</span>`}
@@ -784,9 +914,9 @@
           ${isAlreadyActive ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">今回登録済み</span>` : ''}
           ${s.recentConcert ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">⚠ 直近演奏:${esc(s.recentConcert)}</span>` : ''}
         </div>
-        <div class="text-xs text-gray-600 mt-1">${esc(s.composer)} ${s.publisher ? `／ ${esc(s.publisher)}` : ''} ${s.duration ? `／ ${esc(s.duration)}` : ''} ${s.grade ? `／ Gr.${esc(s.grade)}` : ''}</div>
+        <div class="text-xs text-gray-600 mt-1">${esc(s.composer)} ${s.publisher ? `／ ${esc(s.publisher)}` : ''} ${s.duration ? `／ ${s.isOwnedGroup && s.ownedGroupKind === 'movement' ? '合計 ' : ''}${esc(s.duration)}` : ''} ${s.grade ? `／ Gr.${esc(s.grade)}` : ''}${s.isOwnedGroup && s.ownedNo ? ` ／ NO.${esc(s.ownedNo)}` : ''}</div>
         ${s.ownedComposer ? `<div class="text-[11px] text-amber-700 font-bold mt-1">⚠ 表記差あり：所蔵側の作編曲者「${esc(s.ownedComposer)}」（別アレンジの場合は修正してください）</div>` : ''}
-        ${s.ownedRemarks ? `<div class="text-[11px] text-gray-500 mt-0.5">${esc(s.ownedRemarks)}</div>` : ''}
+        ${s.ownedRemarks ? `<div class="text-[11px] text-gray-600 mt-0.5">${esc(s.ownedRemarks)}</div>` : ''}
       `;
       card.addEventListener('click', () => {
         if (activeModalRow) {

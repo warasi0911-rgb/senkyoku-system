@@ -379,7 +379,9 @@
       <button type="button" class="sheet-btn" onclick="openSheet('Program比較')">Program比較を開く</button>
       <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
       <button type="button" class="sheet-btn" onclick="openSheet('Handoff')">Handoffを開く</button>
-      <a href="https://senkyoku-system.web.app/program.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;">🌐 Web編成・比較</a>
+      <a id="committeePageLink" href="https://senkyoku-system.web.app/committee.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;background:#eef2ff;border-color:#c7d2fe;color:#3730a3;display:none;">🔐 委員専用ページ</a>
+      <button type="button" id="copyCommitteeUrlBtn" class="sheet-btn" onclick="copyCommitteeUrl()" style="background:#eef2ff;border-color:#c7d2fe;color:#3730a3;display:none;">📋 委員URLコピー</button>
+      <a id="programPublicLink" href="https://senkyoku-system.web.app/program.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;">👀 団員比較ページ</a>
     </div>
     <div class="task-list">
       <label class="task-item">
@@ -455,6 +457,7 @@
 
   <script>
     let legacySheetName = '';
+    let committeeUrl = '';
     let saveTimer = null;
 
     const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"][data-step]'));
@@ -522,6 +525,20 @@
           if (data.manualDocUrl && /^https?:\/\//i.test(data.manualDocUrl)) {
             document.getElementById('manualDocLink').href = data.manualDocUrl;
           }
+          if (data.programPublicUrl && /^https?:\/\//i.test(data.programPublicUrl)) {
+            document.getElementById('programPublicLink').href = data.programPublicUrl;
+          }
+          committeeUrl = (data.committeeUrl && /^https?:\/\//i.test(data.committeeUrl)) ? data.committeeUrl : '';
+          const cLink = document.getElementById('committeePageLink');
+          const cCopy = document.getElementById('copyCommitteeUrlBtn');
+          if (committeeUrl) {
+            cLink.href = committeeUrl;
+            cLink.style.display = '';
+            cCopy.style.display = '';
+          } else {
+            cLink.style.display = 'none';
+            cCopy.style.display = 'none';
+          }
 
           const checks = (data.state && data.state.checks) || {};
           checkboxes.forEach(cb => { cb.checked = !!checks[cb.dataset.step]; });
@@ -559,6 +576,19 @@
 
     function openLegacySheet() {
       if (legacySheetName) google.script.run.activateGuideSheet(legacySheetName);
+    }
+
+    function copyCommitteeUrl() {
+      if (!committeeUrl) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(committeeUrl).then(() => {
+          saveStateText.textContent = '選曲委員専用URLをコピーしました';
+        }).catch(() => {
+          window.prompt('選曲委員専用URLをコピーしてください:', committeeUrl);
+        });
+      } else {
+        window.prompt('選曲委員専用URLをコピーしてください:', committeeUrl);
+      }
     }
 
     checkboxes.forEach(cb => cb.addEventListener('change', () => scheduleSave(true)));

@@ -104,7 +104,7 @@ function setupSheets() {
       ['voting_form_url', '', '自動作成された団員投票フォームURL（自動記入）'],
       ['voting_response_sheet', '', '投票回答タブ名（自動記入）'],
       ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに投票フォームへのボタンを表示'],
-      ['committee_passcode', '', '選曲委員用合言葉（program.htmlの編集モード解除に必要・空欄は閲覧専用）']
+      ['committee_passcode', '', '選曲委員専用URL（committee.html?key=〇〇）の認証キー（空欄時はWeb編集無効）']
     ];
     st.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
     st.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#d9ead3');
@@ -2130,6 +2130,9 @@ function getGuideState() {
       if (parsed && typeof parsed === 'object') state = parsed;
     } catch (e) {}
   }
+  const baseUrl = (settings.publicSiteUrl || 'https://senkyoku-system.web.app').replace(/\/$/, '');
+  const committeePass = String(rawSettings.committee_passcode || '').trim();
+  const committeeUrl = committeePass ? `${baseUrl}/committee.html?key=${encodeURIComponent(committeePass)}` : '';
   return {
     roundId: settings.roundId,
     roundName: settings.roundName,
@@ -2137,6 +2140,8 @@ function getGuideState() {
     hasLegacySheet: !!ss.getSheetByName(SHEETS.LEGACY),
     hasProgramSheet: !!ss.getSheetByName(SHEETS.PROGRAM),
     manualDocUrl: rawSettings.manual_doc_url || DEFAULT_MANUAL_DOC_URL,
+    programPublicUrl: `${baseUrl}/program.html`,
+    committeeUrl,
     state
   };
 }

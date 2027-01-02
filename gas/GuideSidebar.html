@@ -9,46 +9,48 @@
       margin: 0;
       padding: 12px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
-      font-size: 12px;
-      line-height: 1.5;
-      color: #1f2937;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: #111827;
       background: #f3f4f6;
+      word-break: break-word;
     }
     .header-card {
       background: #ffffff;
       border: 1px solid #e5e7eb;
       border-radius: 10px;
       padding: 12px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       box-shadow: 0 1px 2px rgba(0,0,0,0.04);
     }
     .round-badge {
       display: inline-block;
-      font-size: 10px;
+      font-size: 11.5px;
       font-weight: 700;
       color: #1d4ed8;
       background: #dbeafe;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
     .round-title {
-      font-size: 14px;
+      font-size: 16px;
       font-weight: 700;
       color: #111827;
       margin: 0 0 8px 0;
+      line-height: 1.35;
     }
     .progress-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 11px;
-      color: #4b5563;
-      margin-bottom: 4px;
+      font-size: 12.5px;
+      color: #374151;
+      margin-bottom: 5px;
     }
     .progress-bar {
       width: 100%;
-      height: 8px;
+      height: 9px;
       background: #e5e7eb;
       border-radius: 999px;
       overflow: hidden;
@@ -60,9 +62,9 @@
       transition: width 0.25s ease;
     }
     .save-status {
-      font-size: 10px;
-      color: #6b7280;
-      margin-top: 6px;
+      font-size: 11.5px;
+      color: #4b5563;
+      margin-top: 7px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -70,14 +72,14 @@
     .manual-link {
       display: block;
       width: 100%;
-      margin-top: 8px;
-      padding: 6px 10px;
+      margin-top: 10px;
+      padding: 9px 10px;
       text-align: center;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 700;
       color: #ffffff;
       background: #2563eb;
-      border-radius: 6px;
+      border-radius: 7px;
       text-decoration: none;
     }
     .manual-link:hover { background: #1d4ed8; }
@@ -86,8 +88,8 @@
       border: 1px solid #e5e7eb;
       border-left: 4px solid #3b82f6;
       border-radius: 8px;
-      padding: 10px;
-      margin-bottom: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
       box-shadow: 0 1px 2px rgba(0,0,0,0.03);
     }
     .step-card.s2 { border-left-color: #06b6d4; }
@@ -99,57 +101,71 @@
       justify-content: space-between;
       align-items: center;
       gap: 6px;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
     }
     .step-title {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 700;
       color: #111827;
+      line-height: 1.35;
     }
     .sheet-links {
       display: flex;
       flex-wrap: wrap;
-      gap: 4px;
-      margin-bottom: 6px;
+      gap: 6px;
+      margin-bottom: 10px;
     }
     .sheet-btn {
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 600;
       color: #1d4ed8;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
-      border-radius: 5px;
-      padding: 2px 6px;
+      border-radius: 6px;
+      padding: 4px 8px;
       cursor: pointer;
+      line-height: 1.3;
     }
     .sheet-btn:hover { background: #dbeafe; }
+    .hint-box {
+      font-size: 12px;
+      line-height: 1.5;
+      color: #3730a3;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      border-radius: 6px;
+      padding: 7px 9px;
+      margin-bottom: 9px;
+    }
     .task-list {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 9px;
     }
     .task-item {
       display: flex;
       align-items: flex-start;
-      gap: 7px;
+      gap: 8px;
       cursor: pointer;
-      padding: 4px 5px;
+      padding: 5px 6px;
       border-radius: 6px;
       transition: background 0.15s;
     }
     .task-item:hover { background: #f9fafb; }
     .task-item input[type="checkbox"] {
-      margin: 2px 0 0 0;
-      width: 14px;
-      height: 14px;
+      margin: 3px 0 0 0;
+      width: 17px;
+      height: 17px;
       accent-color: #10b981;
       flex-shrink: 0;
       cursor: pointer;
     }
     .task-text {
       flex: 1;
-      font-size: 11.5px;
-      color: #1f2937;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #111827;
+      line-height: 1.5;
     }
     .task-item.done .task-text {
       color: #9ca3af;
@@ -157,40 +173,44 @@
     }
     .task-sub {
       display: block;
-      font-size: 10.5px;
-      color: #6b7280;
+      font-size: 12px;
+      font-weight: 400;
+      color: #4b5563;
       text-decoration: none !important;
-      margin-top: 2px;
+      margin-top: 4px;
+      line-height: 1.55;
     }
     .menu-tag {
       display: inline-block;
-      font-size: 10px;
+      font-size: 11.5px;
       font-weight: 600;
       background: #f3f4f6;
       border: 1px solid #d1d5db;
-      color: #374151;
-      padding: 0 4px;
+      color: #1f2937;
+      padding: 1px 5px;
       border-radius: 4px;
+      margin: 1px 0;
     }
     .memo-card {
       background: #ffffff;
       border: 1px solid #e5e7eb;
       border-radius: 8px;
-      padding: 10px;
-      margin-bottom: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
     }
     .memo-card label {
       display: block;
-      font-size: 12px;
+      font-size: 13.5px;
       font-weight: 700;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
       color: #111827;
     }
     .memo-card textarea {
       width: 100%;
-      min-height: 76px;
-      padding: 6px 8px;
-      font-size: 11.5px;
+      min-height: 88px;
+      padding: 8px 9px;
+      font-size: 13px;
+      line-height: 1.55;
       font-family: inherit;
       border: 1px solid #d1d5db;
       border-radius: 6px;
@@ -205,46 +225,47 @@
       background: #fffbeb;
       border: 1px solid #fcd34d;
       border-radius: 8px;
-      padding: 10px;
-      margin-bottom: 10px;
-      font-size: 11px;
+      padding: 11px 12px;
+      margin-bottom: 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
       color: #78350f;
     }
     .warn-card h4 {
-      margin: 0 0 5px 0;
-      font-size: 11.5px;
+      margin: 0 0 6px 0;
+      font-size: 13.5px;
       color: #92400e;
     }
     .warn-card ul {
       margin: 0;
-      padding-left: 16px;
+      padding-left: 18px;
     }
-    .warn-card li { margin-bottom: 3px; }
+    .warn-card li { margin-bottom: 5px; }
     .footer-actions {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 6px;
-      margin-top: 6px;
+      gap: 8px;
+      margin-top: 8px;
     }
     .reset-btn {
-      font-size: 11px;
+      font-size: 12.5px;
       color: #dc2626;
       background: #fef2f2;
       border: 1px solid #fecaca;
       border-radius: 6px;
-      padding: 5px 9px;
+      padding: 7px 10px;
       cursor: pointer;
       font-weight: 600;
     }
     .reset-btn:hover { background: #fee2e2; }
     .reload-btn {
-      font-size: 11px;
+      font-size: 12.5px;
       color: #374151;
       background: #ffffff;
       border: 1px solid #d1d5db;
       border-radius: 6px;
-      padding: 5px 9px;
+      padding: 7px 10px;
       cursor: pointer;
       font-weight: 600;
     }
@@ -372,30 +393,33 @@
   <!-- STEP 4 -->
   <div class="step-card s4">
     <div class="step-header">
-      <span class="step-title">STEP 4｜プログラム編成・選考・引き継ぎ</span>
+      <span class="step-title">STEP 4｜プログラム編成・決選投票・引き継ぎ</span>
     </div>
     <div class="sheet-links">
-      <button type="button" class="sheet-btn" onclick="openSheet('Program')">Programを開く</button>
-      <button type="button" class="sheet-btn" onclick="openSheet('Program比較')">Program比較を開く</button>
-      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissionsを開く</button>
-      <button type="button" class="sheet-btn" onclick="openSheet('Handoff')">Handoffを開く</button>
       <a id="committeePageLink" href="https://senkyoku-system.web.app/committee.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;background:#eef2ff;border-color:#c7d2fe;color:#3730a3;display:none;">🔐 委員専用ページ</a>
       <button type="button" id="copyCommitteeUrlBtn" class="sheet-btn" onclick="copyCommitteeUrl()" style="background:#eef2ff;border-color:#c7d2fe;color:#3730a3;display:none;">📋 委員URLコピー</button>
-      <a id="programPublicLink" href="https://senkyoku-system.web.app/program.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;">👀 団員比較ページ</a>
+      <a id="programPublicLink" href="https://senkyoku-system.web.app/program.html" target="_blank" rel="noopener" class="sheet-btn" style="text-decoration:none;background:#ecfdf5;border-color:#a7f3d0;color:#065f46;">👀 団員比較ページ</a>
+      <button type="button" class="sheet-btn" onclick="openSheet('Program')">Programタブ</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Program比較')">Program比較</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Submissions')">Submissions</button>
+      <button type="button" class="sheet-btn" onclick="openSheet('Handoff')">Handoff</button>
+    </div>
+    <div id="committeeKeyHint" class="hint-box" style="display:none;">
+      💡 <strong>Settings</strong> の <code>committee_passcode</code> に認証キーを設定すると、上に「🔐 委員専用ページ」「📋 委員URLコピー」が表示されます。
     </div>
     <div class="task-list">
       <label class="task-item">
         <input type="checkbox" data-step="s4_program">
         <span class="task-text">
-          Program タブで複数案を作り、Program比較で横並び比較して3〜4案に絞る
-          <span class="task-sub"><span class="menu-tag">🎼 プログラム作成シート(Program)を作成・案を追加</span> → <span class="menu-tag">📊 プログラム案を横並び比較シートへ集計</span> → 5行目の ☑️ にチェック</span>
+          選曲委員専用Web画面（committee.html）で複数案を作成・比較し、3〜4案へ絞る
+          <span class="task-sub">上の「📋 委員URLコピー」で選曲委員へ共有 → Web画面で案作成・横並び比較・<strong>☑️投票対象</strong>チェック＆保存（スプシの Program／Program比較 へ自動同期）</span>
         </span>
       </label>
       <label class="task-item">
         <input type="checkbox" data-step="s4_prog_vote">
         <span class="task-text">
-          プログラム決選投票を実施・集計し、決定案を Submissions へ反映する
-          <span class="task-sub"><span class="menu-tag">🗳️ プログラム決選投票フォームを自動作成</span> → <span class="menu-tag">🏆 プログラム投票結果を集計</span> → 決定タブで <span class="menu-tag">✅ 現在のProgram案をSubmissions(採否・配置)へ反映</span></span>
+          団員比較ページ（program.html）公開・決選投票・決定案の反映を行う
+          <span class="task-sub"><span class="menu-tag">🗳️ プログラム決選投票フォームを自動作成</span> → Settings の <strong>show_program_voting_link=TRUE</strong>＋キャッシュ更新で団員比較ページ公開 → 締切後に <span class="menu-tag">🏆 プログラム投票結果を集計</span> → 決定タブで <span class="menu-tag">✅ 現在のProgram案をSubmissions(採否・配置)へ反映</span></span>
         </span>
       </label>
       <label class="task-item">
@@ -531,13 +555,16 @@
           committeeUrl = (data.committeeUrl && /^https?:\/\//i.test(data.committeeUrl)) ? data.committeeUrl : '';
           const cLink = document.getElementById('committeePageLink');
           const cCopy = document.getElementById('copyCommitteeUrlBtn');
+          const cHint = document.getElementById('committeeKeyHint');
           if (committeeUrl) {
             cLink.href = committeeUrl;
             cLink.style.display = '';
             cCopy.style.display = '';
+            cHint.style.display = 'none';
           } else {
             cLink.style.display = 'none';
             cCopy.style.display = 'none';
+            cHint.style.display = '';
           }
 
           const checks = (data.state && data.state.checks) || {};

@@ -490,6 +490,7 @@
       <div class="owned-warning hidden p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold rounded-lg"></div>
       <div class="dup-warning hidden p-2 bg-orange-50 border border-orange-300 text-orange-800 text-xs font-bold rounded"></div>
       <div class="recent-warning hidden p-2 bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold rounded"></div>
+      <div class="yt-warning hidden p-2.5 text-xs font-bold rounded-lg"></div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div class="md:col-span-2">
@@ -548,6 +549,7 @@
         <div>
           <label class="block text-xs font-bold mb-1">参考音源 YouTube URL <span class="text-red-500">*</span></label>
           <input type="url" class="song-youtube w-full border rounded p-2 text-sm bg-white" required placeholder="https://www.youtube.com/watch?v=...">
+          <p class="text-[11px] text-gray-500 mt-0.5">※サンプルや1楽章のみの場合は全曲通し動画への差し替え推奨</p>
         </div>
       </div>
 
@@ -581,6 +583,11 @@
     rowDiv.querySelector('.song-sales-type').addEventListener('change', () => {
       syncPriceLock(rowDiv);
       checkRowWarnings(rowDiv);
+    });
+
+    rowDiv.querySelector('.song-youtube').addEventListener('input', () => {
+      const ytEl = rowDiv.querySelector('.yt-warning');
+      if (ytEl) { ytEl.classList.add('hidden'); ytEl.textContent = ''; }
     });
 
     rowDiv.addEventListener('input', () => { pendingRequestId = ""; saveDraft(); });
@@ -631,6 +638,23 @@
       const curSales = rowDiv.querySelector('.song-sales-type').value;
       const keepZero = (curSales === '所蔵（既存）' || curSales === '個人所有');
 
+      // 複数音源（組曲・楽章別など）があれば2本目以降を備考欄へ自動追記
+      const extraVideos = Array.isArray(d.extraYoutubeVideos) ? d.extraYoutubeVideos : [];
+      const remEl = rowDiv.querySelector('.song-remarks');
+      const curRemarks = remEl.value.trim();
+      let nextRemarks = undefined;
+      let addedExtraCount = 0;
+      if (extraVideos.length > 0) {
+        const linesToAdd = extraVideos
+          .filter(v => v && v.url && !curRemarks.includes(v.url))
+          .map((v, idx) => `${v.label || `音源${idx + 2}`}${v.durationLabel ? ` (${v.durationLabel})` : ''}: ${v.url}`);
+        if (linesToAdd.length > 0) {
+          addedExtraCount = linesToAdd.length;
+          const header = curRemarks.includes('【参考音源（2本目以降）】') ? '' : '【参考音源（2本目以降）】\n';
+          nextRemarks = [curRemarks, header + linesToAdd.join('\n')].filter(Boolean).join('\n');
+        }
+      }
+
       fillRow(rowDiv, {
         songId: '',
         title: d.title || undefined,
@@ -642,12 +666,38 @@
         duration: d.duration || undefined,
         youtubeUrl: d.youtubeUrl || undefined,
         publisherUrl: d.publisherUrl || url,
-        formation: d.formation || undefined
+        formation: d.formation || undefined,
+        remarks: nextRemarks
       });
+
+      renderYoutubeWarning(rowDiv, d.youtubeCheck || {}, addedExtraCount, true);
       pendingRequestId = "";
       saveDraft();
     } catch (e) { alert('通信エラー: ' + e.message); }
     finally { btn.disabled = false; btn.textContent = orig; }
+  }
+
+  function renderYoutubeWarning(rowDiv, yc, addedExtraCount = 0, fromScrape = false) {
+    const ytEl = rowDiv.querySelector('.yt-warning');
+    if (!ytEl) return;
+    if (yc && yc.isSampleLikely) {
+      ytEl.className = 'yt-warning p-2.5 text-xs font-bold rounded-lg bg-rose-50 border border-rose-300 text-rose-800';
+      if (yc.reason === 'duration_short') {
+        ytEl.textContent = `⚠️ サンプル音源（抜粋）の可能性があります（曲の長さ ${yc.songDurationLabel} に対し、YouTube音源は ${yc.firstVideoDurationLabel}）。全曲聴ける YouTube 動画があれば URL を差し替えてください。`;
+      } else if (yc.reason === 'multi_duration_short') {
+        ytEl.textContent = `⚠️ 複数音源（${yc.videoCount}本）の合計時間（${yc.totalVideoDurationLabel}）が曲の長さ（${yc.songDurationLabel}）より大幅に短いためサンプル音源の可能性があります。全曲通し動画があれば URL を差し替えてください。`;
+      } else {
+        ytEl.textContent = `⚠️ 動画タイトルからサンプル（試聴）音源の可能性があります。全曲聴ける YouTube 動画があれば URL を差し替えてください。`;
+      }
+    } else if (fromScrape && yc && yc.videoCount > 1) {
+      ytEl.className = 'yt-warning p-2.5 text-xs font-bold rounded-lg bg-indigo-50 border border-indigo-300 text-indigo-900';
+      const totalText = yc.totalVideoDurationLabel ? `・合計 ${yc.totalVideoDurationLabel}` : '';
+      const addedNote = addedExtraCount > 0 ? `2本目以降（${addedExtraCount}本）を備考欄へ自動追記しました。` : '2本目以降は備考欄に記載済みです。';
+      ytEl.textContent = `🎵 出版サイトに複数の音源（${yc.videoCount}本${totalText}）があったため、1本目を YouTube URL に設定し、${addedNote}全曲通し動画がある場合は差し替えてください。`;
+    } else {
+      ytEl.classList.add('hidden');
+      ytEl.textContent = '';
+    }
   }
 
   // 統合 楽曲ライブラリ モーダル
@@ -843,15 +893,46 @@
     const sub = getSubmitterValues();
     if (!sub.name) return alert('パートと投稿者名を選択（入力）してください。');
 
-    const songs = collectRows().filter(s => s.title);
+    const rowEls = Array.from(songContainer.children);
+    const indexedSongs = collectRows().map((s, idx) => ({ rowEl: rowEls[idx], song: s })).filter(x => x.song.title);
+    const songs = indexedSongs.map(x => x.song);
     if (songs.length === 0) return alert('少なくとも1曲は入力してください。');
 
     if (!pendingRequestId) pendingRequestId = newRequestId();
     submitBtn.disabled = true;
     const origText = submitBtn.textContent;
-    submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
+    submitBtn.innerHTML = `<span class="loading-spinner"></span> 音源確認中...`;
 
     try {
+      // 投稿前のサンプル音源自動チェック（通信失敗時は安全にスキップして投稿続行）
+      try {
+        const chk = await apiPost({ action: 'checkYoutube', songs });
+        if (chk && chk.success && Array.isArray(chk.results)) {
+          const sampleWarnings = [];
+          chk.results.forEach(r => {
+            const target = indexedSongs[r.index];
+            if (!target || !r.youtubeCheck) return;
+            if (r.youtubeCheck.isSampleLikely) {
+              renderYoutubeWarning(target.rowEl, r.youtubeCheck, 0, false);
+              const yc = r.youtubeCheck;
+              const detail = yc.reason === 'duration_short'
+                ? `曲 ${yc.songDurationLabel} に対し 音源 ${yc.firstVideoDurationLabel}`
+                : (yc.reason === 'multi_duration_short'
+                  ? `曲 ${yc.songDurationLabel} に対し ${yc.videoCount}本合計 ${yc.totalVideoDurationLabel}`
+                  : '動画タイトルにサンプル/試聴表記');
+              sampleWarnings.push(`・${target.song.title}（${detail}）`);
+            }
+          });
+          if (sampleWarnings.length > 0) {
+            const proceed = confirm(
+              `⚠️ サンプル音源（抜粋）の可能性がある曲があります：\n\n${sampleWarnings.join('\n')}\n\n全曲聴ける YouTube 動画があれば URL を差し替えるのがおすすめです。\nこのまま投稿してもよろしいですか？（「キャンセル」で修正できます）`
+            );
+            if (!proceed) return;
+          }
+        }
+      } catch {}
+
+      submitBtn.innerHTML = `<span class="loading-spinner"></span> 送信中...`;
       const json = await apiPost({ action: 'submit', clientRequestId: pendingRequestId, submitterName: sub.name, songs });
       if (!json.success) { alert('送信できませんでした：\n' + json.error); return; }
 

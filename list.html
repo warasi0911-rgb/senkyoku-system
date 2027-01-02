@@ -87,6 +87,20 @@
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+  const linkifyRemarks = text => {
+    const src = String(text ?? '');
+    const re = /https?:\/\/[^\s<>'"\u3000]+/g;
+    let out = '', last = 0, m;
+    while ((m = re.exec(src)) !== null) {
+      out += esc(src.slice(last, m.index));
+      const cleanUrl = safeUrl(m[0]);
+      out += cleanUrl
+        ? `<a href="${esc(cleanUrl)}" target="_blank" rel="noopener" class="text-blue-700 underline break-all hover:text-blue-900">${esc(cleanUrl)}</a>`
+        : esc(m[0]);
+      last = m.index + m[0].length;
+    }
+    return out + esc(src.slice(last));
+  };
   const ytId = u => {
     const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})/);
     return m ? m[1] : '';
@@ -255,7 +269,7 @@
             <div><div class="text-gray-400 text-[10px]">概算費用</div><div class="font-bold">${it.estimatedPrice ? '¥' + Number(it.estimatedPrice).toLocaleString() : '¥0'}</div></div>
           </div>
 
-          ${it.remarks ? `<div class="mt-2.5 text-xs bg-blue-50/70 border border-blue-100 rounded-lg p-2.5 text-gray-700"><span class="font-bold text-blue-900">備考：</span>${esc(it.remarks)}</div>` : ''}
+          ${it.remarks ? `<div class="mt-2.5 text-xs bg-blue-50/70 border border-blue-100 rounded-lg p-2.5 text-gray-700 whitespace-pre-wrap"><span class="font-bold text-blue-900">備考：</span>${linkifyRemarks(it.remarks)}</div>` : ''}
 
           <details class="mt-2.5 text-xs">
             <summary class="cursor-pointer font-bold text-gray-500 hover:text-gray-800">楽器編成を見る</summary>

@@ -249,6 +249,7 @@ function doPost(e) {
       if (!body.url) return jsonResponse_({ success: false, error: 'URLが空です' });
       return jsonResponse_(handleScrape_(body.url));
     }
+    if (action === 'checkYoutube') return jsonResponse_(handleCheckYoutube_(body));
     if (action === 'getConfig') return jsonResponse_({ success: true, data: getClientBootData_() });
     if (action === 'getList') return jsonResponse_({ success: true, data: getPublicListData_() });
     if (action === 'getSongsMaster') return jsonResponse_({ success: true, data: getSongsMasterData_() });
@@ -1684,7 +1685,17 @@ function carryOverFromLegacySheet() {
             if (!grade && d.grade) grade = d.grade;
             if (!duration && d.duration) duration = formatDuration_(d.duration);
             if (!formation && d.formation) formation = d.formation;
-            if (!youtubeUrl && d.youtubeUrl) youtubeUrl = d.youtubeUrl;
+            if (!youtubeUrl && d.youtubeUrl) {
+              youtubeUrl = d.youtubeUrl;
+              if (Array.isArray(d.extraYoutubeVideos) && d.extraYoutubeVideos.length > 0) {
+                const extraLines = d.extraYoutubeVideos
+                  .filter(v => v && v.url && !remarks.includes(v.url))
+                  .map((v, idx) => `${v.label || `音源${idx + 2}`}${v.durationLabel ? ` (${v.durationLabel})` : ''}: ${v.url}`);
+                if (extraLines.length > 0) {
+                  remarks = [remarks, '【参考音源（2本目以降）】\n' + extraLines.join('\n')].filter(Boolean).join('\n');
+                }
+              }
+            }
           } else {
             scrapeFailCount++;
           }
@@ -2169,10 +2180,20 @@ function createYouTubePlaylist_(targetGroup) {
 
   const listData = getPublicListData_();
   const videoIds = [];
+  const skippedSongs = [];
   listData.items.forEach(it => {
     if (targetGroup !== 'all' && it.partGroup !== targetGroup) return;
-    const vid = extractYouTubeId_(it.youtubeUrl);
-    if (vid && !videoIds.includes(vid)) videoIds.push(vid);
+    let addedForSong = false;
+    const mainVid = extractYouTubeId_(it.youtubeUrl);
+    if (mainVid) {
+      if (!videoIds.includes(mainVid)) videoIds.push(mainVid);
+      addedForSong = true;
+    }
+    extractAllYouTubeIdsFromText_(it.remarks).forEach(vid => {
+      if (!videoIds.includes(vid)) videoIds.push(vid);
+      addedForSong = true;
+    });
+    if (!addedForSong) skippedSongs.push(it.title);
   });
 
   if (videoIds.length === 0) {
@@ -2196,7 +2217,11 @@ function createYouTubePlaylist_(targetGroup) {
     const sub = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.SUBMISSIONS);
     if (sub) sub.getRange('A1').setNote(`最新YouTube再生リスト(${label}):\n${shareUrl}`);
 
-    ui.alert('作成完了', `追加成功: ${ok} / ${videoIds.length} 本\n\n共有URL:\n${shareUrl}\n\n（※SubmissionsのA1セルのメモにも保存しました）`, ui.ButtonSet.OK);
+    let doneMsg = `追加成功: ${ok} / ${videoIds.length} 本\n\n共有URL:\n${shareUrl}\n\n（※SubmissionsのA1セルのメモにも保存しました）`;
+    if (skippedSongs.length > 0) {
+      doneMsg += `\n\n⚠️ 単一動画URLが取得できずスキップした曲（再生リストURL等・${skippedSongs.length}曲）：\n・` + skippedSongs.slice(0, 10).join('\n・') + (skippedSongs.length > 10 ? '\nほか' : '');
+    }
+    ui.alert('作成完了', doneMsg, ui.ButtonSet.OK);
   } catch (e) {
     ui.alert('エラー', 'YouTube再生リストの作成に失敗しました。\n' + e.toString(), ui.ButtonSet.OK);
   }
@@ -2246,6 +2271,207 @@ function extractYouTubeId_(url) {
   if (!url) return '';
   const m = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([a-zA-Z0-9_-]{11})/);
   return m ? m[1] : '';
+}
+
+function extractAllYouTubeIdsFromText_(text) {
+  if (!text) return [];
+  const ids = [];
+  const re = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?[^\s"']*?&v=))([a-zA-Z0-9_-]{11})/g;
+  let m;
+  while ((m = re.exec(String(text))) !== null) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
+function durationToSeconds_(input) {
+  const formatted = formatDuration_(input);
+  if (!formatted) return 0;
+  const parts = formatted.split(':').map(n => parseInt(n, 10) || 0);
+  if (parts.length !== 3) return 0;
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
+function formatSecondsShort_(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  if (total === 0) return '';
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function parseIso8601Duration_(iso) {
+  const m = String(iso || '').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return 0;
+  return (parseInt(m[1], 10) || 0) * 3600 + (parseInt(m[2], 10) || 0) * 60 + (parseInt(m[3], 10) || 0);
+}
+
+function extractAllYouTubeVideos_(html) {
+  if (!html) return [];
+  const src = String(html);
+  const list = [];
+  const seen = new Set();
+  const re = /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})[^"'<>]*["'][^>]*>\s*<\/iframe>(?:\s*<\/div>)?([^<]{1,80})?/gi;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const id = m[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const rawLabel = m[2] ? decodeHtmlEntities_(m[2]).replace(/[\s\t\r\n]+/g, ' ').trim() : '';
+    const label = (rawLabel && rawLabel.length <= 60 && !/[{};]/.test(rawLabel)) ? rawLabel : '';
+    list.push({ id, url: `https://www.youtube.com/watch?v=${id}`, label });
+  }
+  // iframe直後マッチで拾えなかった埋め込みURLもフォールバック回収
+  const fallbackRe = /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/gi;
+  while ((m = fallbackRe.exec(src)) !== null) {
+    const id = m[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    list.push({ id, url: `https://www.youtube.com/watch?v=${id}`, label: '' });
+  }
+  return list;
+}
+
+function fetchYouTubeVideosMeta_(videoIds) {
+  const map = {};
+  if (!Array.isArray(videoIds) || videoIds.length === 0) return map;
+  if (typeof YouTube === 'undefined' || !YouTube.Videos) return map;
+  try {
+    const res = YouTube.Videos.list('contentDetails,snippet', { id: videoIds.slice(0, 50).join(',') });
+    const items = (res && Array.isArray(res.items)) ? res.items : [];
+    items.forEach(item => {
+      if (!item || !item.id) return;
+      map[item.id] = {
+        durationSec: item.contentDetails ? parseIso8601Duration_(item.contentDetails.duration) : 0,
+        title: (item.snippet && item.snippet.title) ? String(item.snippet.title).trim() : ''
+      };
+    });
+  } catch (e) {
+    console.error('YouTubeメタ情報取得スキップ:', e);
+  }
+  return map;
+}
+
+function evaluateYouTubeCheck_(enriched, songDurationStr) {
+  if (!Array.isArray(enriched) || enriched.length === 0) {
+    return { videoCount: 0, isSampleLikely: false, reason: '' };
+  }
+
+  const songSec = durationToSeconds_(songDurationStr);
+  const firstSec = enriched[0].durationSec || 0;
+  const knownSecs = enriched.map(v => v.durationSec).filter(n => n > 0);
+  const totalSec = knownSecs.reduce((a, b) => a + b, 0);
+  const sampleKeywordRe = /(?:サンプル|試聴|抜粋|ダイジェスト|\bsample\b|\bpreview\b|\bshort\s*ver)/i;
+  const titleLooksSample = enriched.some(v => sampleKeywordRe.test(v.videoTitle || ''));
+
+  let isSampleLikely = false;
+  let reason = '';
+
+  if (enriched.length === 1) {
+    if (songSec >= 90 && firstSec > 0 && firstSec < songSec * 0.65 && (songSec - firstSec) >= 45) {
+      isSampleLikely = true;
+      reason = 'duration_short';
+    } else if (titleLooksSample) {
+      isSampleLikely = true;
+      reason = 'title_keyword';
+    }
+  } else {
+    if (songSec >= 90 && knownSecs.length === enriched.length && totalSec > 0 && totalSec < songSec * 0.60 && (songSec - totalSec) >= 60) {
+      isSampleLikely = true;
+      reason = 'multi_duration_short';
+    } else if (titleLooksSample) {
+      isSampleLikely = true;
+      reason = 'title_keyword';
+    }
+  }
+
+  return {
+    videoCount: enriched.length,
+    isSampleLikely,
+    reason,
+    songDurationSec: songSec,
+    songDurationLabel: formatSecondsShort_(songSec),
+    firstVideoDurationSec: firstSec,
+    firstVideoDurationLabel: formatSecondsShort_(firstSec),
+    totalVideoDurationSec: totalSec,
+    totalVideoDurationLabel: formatSecondsShort_(totalSec)
+  };
+}
+
+function analyzeScrapedYouTube_(rawVideos, songDurationStr) {
+  const videos = Array.isArray(rawVideos) ? rawVideos : [];
+  if (videos.length === 0) {
+    return {
+      youtubeUrl: '',
+      extraYoutubeVideos: [],
+      youtubeCheck: { videoCount: 0, isSampleLikely: false, reason: '' }
+    };
+  }
+
+  const metaMap = fetchYouTubeVideosMeta_(videos.map(v => v.id));
+  const enriched = videos.map(v => {
+    const meta = metaMap[v.id] || {};
+    const durationSec = meta.durationSec || 0;
+    return {
+      id: v.id,
+      url: v.url,
+      label: v.label || meta.title || '',
+      videoTitle: meta.title || '',
+      durationSec,
+      durationLabel: formatSecondsShort_(durationSec)
+    };
+  });
+
+  const youtubeCheck = evaluateYouTubeCheck_(enriched, songDurationStr);
+
+  return {
+    youtubeUrl: enriched[0].url,
+    extraYoutubeVideos: enriched.slice(1).map(v => ({
+      url: v.url,
+      label: v.label,
+      durationSec: v.durationSec,
+      durationLabel: v.durationLabel
+    })),
+    youtubeCheck
+  };
+}
+
+function handleCheckYoutube_(body) {
+  const songs = Array.isArray(body.songs) ? body.songs : [];
+  if (songs.length === 0) return { success: true, results: [] };
+
+  const allIds = [];
+  const perSongIds = songs.map(s => {
+    const ids = [];
+    const mainId = extractYouTubeId_(s.youtubeUrl || '');
+    if (mainId) ids.push(mainId);
+    extractAllYouTubeIdsFromText_(s.remarks || '').forEach(id => {
+      if (!ids.includes(id)) ids.push(id);
+    });
+    ids.forEach(id => { if (!allIds.includes(id)) allIds.push(id); });
+    return ids;
+  });
+
+  const metaMap = fetchYouTubeVideosMeta_(allIds);
+  const results = songs.map((s, idx) => {
+    const enriched = perSongIds[idx].map(id => {
+      const meta = metaMap[id] || {};
+      return {
+        id,
+        videoTitle: meta.title || '',
+        durationSec: meta.durationSec || 0
+      };
+    });
+    return {
+      index: idx,
+      title: String(s.title || '').trim(),
+      youtubeCheck: evaluateYouTubeCheck_(enriched, s.duration || '')
+    };
+  });
+
+  return { success: true, results };
 }
 
 function extractPrice_(str) {
@@ -2308,6 +2534,15 @@ function handleScrape_(url) {
 
   const fields = ['title', 'composer', 'arranger', 'publisher', 'salesType', 'estimatedPrice', 'grade', 'duration', 'formation', 'youtubeUrl'];
   fields.forEach(f => { info[f] = info[f] || ''; });
+  const rawVideos = Array.isArray(info._youtubeVideos)
+    ? info._youtubeVideos
+    : (info.youtubeUrl ? [{ id: extractYouTubeId_(info.youtubeUrl), url: info.youtubeUrl, label: '' }].filter(v => v.id) : []);
+  delete info._youtubeVideos;
+
+  const ytAnalysis = analyzeScrapedYouTube_(rawVideos, info.duration);
+  if (ytAnalysis.youtubeUrl) info.youtubeUrl = ytAnalysis.youtubeUrl;
+  info.extraYoutubeVideos = ytAnalysis.extraYoutubeVideos;
+  info.youtubeCheck = ytAnalysis.youtubeCheck;
   info.publisherUrl = url;
   return { success: true, data: info };
 }
@@ -2335,13 +2570,14 @@ function scrapeFosterMusic_(url) {
   const salesType = /レンタル/.test(ogTitle) ? 'レンタル' : '購入';
   const instMatch = html.match(/<h4[^>]*>楽器編成<\/h4>[\s\S]*?<div class="dl_table">([\s\S]*?)<\/div>/);
   const formation = instMatch ? extractMultiline_(instMatch[1]) : getProp('編成');
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   return {
     title, composer: getProp('(?:作曲|作曲者)') || composerOg, arranger: getProp('(?:編曲|編曲者)'),
     publisher, salesType, estimatedPrice: price,
     grade: getProp('グレード'), duration: getProp('演奏時間'), formation,
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }
 
@@ -2354,7 +2590,7 @@ function scrapeRocketMusic_(url) {
   const priceMatch = html.match(/"price"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
   const price = priceMatch ? String(Math.round(Number(priceMatch[1]))) : extractPrice_(extractInfo_(html, /ProductMeta__Price[^>]*>([^<]+)</));
   const salesType = /レンタル/.test(rawTitle) ? 'レンタル' : '購入';
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   return {
     title: rawTitle,
@@ -2364,7 +2600,8 @@ function scrapeRocketMusic_(url) {
     grade: extractInfo_(html, /<td>グレード<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<span>グレード<\/span>\s*<span>([^<]+)<\/span>/),
     duration: extractInfo_(html, /<td>演奏時間<\/td>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<span>演奏時間<\/span>\s*<span>([^<]+)<\/span>/),
     formation,
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }
 
@@ -2376,7 +2613,7 @@ function scrapeWindsScore_(url) {
   const salesType = /レンタル/.test(title) ? 'レンタル' : '購入';
   const instMatch = html.match(/編成表[\s\S]*?<div[^>]*class="collapsible-content__inner[^>]*>([\s\S]*?)<\/div>/);
   const formation = instMatch ? extractMultiline_(instMatch[1]) : (extractInfo_(html, /<th>商品仕様<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<th>編成<\/th>\s*<td>([\s\S]*?)<\/td>/) || '吹奏楽');
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   return {
     title,
@@ -2386,7 +2623,8 @@ function scrapeWindsScore_(url) {
     grade: (extractInfo_(html, /<th>難易度<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /<th>グレード<\/th>\s*<td>([\s\S]*?)<\/td>/)).replace('グレード', '').trim(),
     duration: extractInfo_(html, /<th>演奏時間<\/th>\s*<td>([\s\S]*?)<\/td>/) || extractInfo_(html, /演奏時間[：|:](.*?)(?=<br|キー)/),
     formation,
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }
 
@@ -2396,7 +2634,7 @@ function scrapeBrain_(url) {
   const rawTitle = titleMatch ? decodeHtmlEntities_(titleMatch[1].replace(/<[^>]+>/g, '')).trim() : '';
   const title = rawTitle.replace(/【[^】]+】/g, '').split('／')[0].trim();
   const price = extractPrice_(extractInfo_(html, /class="block-goods-price--price[^>]*>([\s\S]*?)<span/));
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   // 1) 詳細情報を新形式 → 旧形式の順で独立判定
   let composer = '', arranger = '', publisher = '', formRaw = '', grade = '', duration = '', detailFormation = '';
@@ -2450,7 +2688,8 @@ function scrapeBrain_(url) {
     grade,
     duration,
     formation,
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }
 
@@ -2463,7 +2702,7 @@ function scrapeYamaha_(url) {
   const track = trackMatch ? trackMatch[1] : '';
   const fm = desc.match(/【(?:楽器)?編成】<br>([\s\S]*?)(?:<br>\s*<br>|<br>\s*※|<\/p>)/);
   const price = extractPrice_(extractInfo_(html, /<meta name="twitter:data1" content="([^"]+)"/));
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   return {
     title,
@@ -2475,7 +2714,8 @@ function scrapeYamaha_(url) {
     grade: extractInfo_(desc, /●?(?:難易度|グレード)\s*[：:]\s*([^<]+)<br/),
     duration: extractInfo_(desc, /●?演奏時間\s*[：:]\s*(?:約)?([^<]+)<br/).replace('約', '').trim(),
     formation: fm ? extractMultiline_(fm[1]) : '',
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }
 
@@ -2501,7 +2741,7 @@ function scrapeCafua_(url) {
     if (fm) formation = extractMultiline_(fm[1]);
   }
   const price = extractPrice_(extractInfo_(html, /<meta property="product:price:amount" content="([^"]+)"/));
-  const yt = extractInfo_(html, /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/);
+  const ytVideos = extractAllYouTubeVideos_(html);
 
   return {
     title,
@@ -2513,6 +2753,7 @@ function scrapeCafua_(url) {
     grade: extractInfo_(descText, /グレード[\s　]*([0-9.]+)/),
     duration: extractInfo_(descText, /演奏時間[\s　]*(?:約)?([0-9:]+)/),
     formation,
-    youtubeUrl: yt ? `https://www.youtube.com/watch?v=${yt}` : ''
+    youtubeUrl: ytVideos.length > 0 ? ytVideos[0].url : '',
+    _youtubeVideos: ytVideos
   };
 }

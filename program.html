@@ -66,9 +66,12 @@
         <span id="voteSelectedSummary" class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full">投票対象: 0案</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <span id="publicStatusBadge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-gray-100 text-gray-700">🔒 団員非公開（検討中）</span>
+        <input type="text" id="editorNameInput" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white w-32" placeholder="保存者名（任意）">
         <button type="button" id="saveAllBtn" class="px-4 py-2 rounded-lg text-xs md:text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 shadow transition">💾 スプレッドシートへ保存</button>
       </div>
     </div>
+    <div id="lastSavedInfo" class="hidden text-[11px] text-gray-500 px-1"></div>
 
     <!-- サブビューA: 2ペイン編成スタジオ -->
     <div id="studioView" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -150,6 +153,7 @@
 <script>
   const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxoO9p6CB98Wuwlb0KtUYmdewHslcj6rVydgY2gis2K_lOlgmr3fnySwPRUycnaycq9/exec";
   const PASSCODE_STORAGE_KEY = "todoroki_committee_passcode_v1";
+  const EDITOR_NAME_STORAGE_KEY = "todoroki_committee_editor_v1";
   const ADOPT_PARTS = ['第1部', '第2部', '第3部', 'アンコール'];
   const ALL_PARTS = ['第1部', '第2部', '第3部', 'アンコール', '予備・検討中'];
   const CAT_ORDER = { '吹奏楽曲':1,'オケ編曲':2,'ポップス':3,'映画・ミュージカル音楽':4,'テレビ音楽':5,'アニメ・ゲーム':6 };
@@ -157,6 +161,9 @@
   let settings = {};
   let isCommittee = false;
   let currentPasscode = sessionStorage.getItem(PASSCODE_STORAGE_KEY) || '';
+  let plansVersion = '0';
+  let lastSavedBy = '';
+  let lastSavedAt = '';
   let plans = [];
   let deletedSheetNames = [];
   let candidates = [];
@@ -321,6 +328,9 @@
       }
 
       plans = Array.isArray(d.plans) ? d.plans : [];
+      plansVersion = d.plansVersion || '0';
+      lastSavedBy = d.lastSavedBy || '';
+      lastSavedAt = d.lastSavedAt || '';
       deletedSheetNames = [];
       candidates = Array.isArray(d.candidates) ? d.candidates : [];
       songsById = {};
@@ -492,6 +502,23 @@
     const selectedVoteCount = plans.filter(p => p.selectedForVote).length;
     document.getElementById('voteSelectedSummary').textContent = `投票対象: ${selectedVoteCount} / ${plans.length}案`;
 
+    const pubBadge = document.getElementById('publicStatusBadge');
+    if (settings.showProgramVotingLink) {
+      pubBadge.textContent = '🟢 団員へ公開中（show_program_voting_link=TRUE）';
+      pubBadge.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800';
+    } else {
+      pubBadge.textContent = '🔒 団員には非公開（検討中）';
+      pubBadge.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-gray-200 text-gray-700';
+    }
+
+    const savedInfoEl = document.getElementById('lastSavedInfo');
+    if (lastSavedBy || lastSavedAt) {
+      savedInfoEl.textContent = `最終保存：${lastSavedBy || '選曲委員'}${lastSavedAt ? '（' + lastSavedAt + '）' : ''} ／ ※他委員との同時編集時は上書き防止チェックが働きます`;
+      savedInfoEl.classList.remove('hidden');
+    } else {
+      savedInfoEl.classList.add('hidden');
+    }
+
     const isStudio = committeeView === 'studio';
     document.getElementById('studioView').classList.toggle('hidden', !isStudio);
     document.getElementById('compareView').classList.toggle('hidden', isStudio);
@@ -586,6 +613,7 @@
             ${added ? '＋ 再追加' : '＋ 追加'}
           </button>
         </div>
+        ${c.reviewMemo ? `<div class="mt-1 p-1.5 bg-amber-50 border border-amber-200 rounded text-[10px] text-amber-900"><span class="font-bold">レビュー：</span>${esc(c.reviewMemo)}</div>` : ''}
         ${c.formation ? `
           <details class="mt-1.5 text-[10px]">
             <summary class="cursor-pointer text-gray-500 hover:text-gray-800 font-bold">楽器編成・備考を見る</summary>
@@ -968,25 +996,47 @@
     });
   }
 
-  async function saveAllPlans() {
+  async function saveAllPlans(forceOverwrite = false) {
     if (!isCommittee || !currentPasscode) return;
     const btn = document.getElementById('saveAllBtn');
     const orig = btn.textContent;
     btn.disabled = true;
     btn.innerHTML = `<span class="loading-spinner"></span> 保存中...`;
+    const editorName = document.getElementById('editorNameInput').value.trim();
+    if (editorName) sessionStorage.setItem(EDITOR_NAME_STORAGE_KEY, editorName);
     try {
       const json = await apiPost({
         action: 'saveProgramPlans',
         passcode: currentPasscode,
+        baseVersion: plansVersion,
+        editorName,
+        forceOverwrite,
         plans,
         deletedSheetNames
       });
       if (!json.success) {
+        if (json.conflict) {
+          const force = confirm(
+            `⚠️ 同時編集の衝突を検知しました\n\n${json.error}\n\n・「キャンセル」（推奨）：保存せず画面に留まります。内容を確認・再読込してください。\n・「OK」：現在の自分の画面内容で強制上書き保存します。`
+          );
+          if (force) {
+            btn.disabled = false;
+            btn.textContent = orig;
+            return await saveAllPlans(true);
+          }
+          return;
+        }
         alert('保存エラー：\n' + json.error);
         return;
       }
+      plansVersion = json.plansVersion || plansVersion;
+      lastSavedBy = json.lastSavedBy || editorName;
+      lastSavedAt = json.lastSavedAt || '';
       setDirty(false);
-      alert(`スプレッドシートへ ${json.savedCount} 案を保存し、「Program比較」タブも最新化しました！\n\n※決選投票フォームを作成する場合は、スプレッドシートの「⚙️ システム管理」→「🗳️ プログラム決選投票フォームを自動作成」を実行してください。`);
+      const pubHint = settings.showProgramVotingLink
+        ? '現在「show_program_voting_link = TRUE」のため、☑️ チェックされた案は団員向け閲覧画面にも即時反映されます。'
+        : '現在「show_program_voting_link = FALSE」のため、団員には非公開のまま安全に保存されました（公開は選曲係が Settings で切替）。';
+      alert(`スプレッドシートへ ${json.savedCount} 案を保存し、「Program比較」タブも最新化しました！\n\n${pubHint}`);
       await loadData(currentPasscode);
     } catch (e) {
       alert('通信エラー: ' + e.message);
@@ -1055,7 +1105,9 @@
   document.getElementById('viewStudioBtn').addEventListener('click', () => { committeeView = 'studio'; renderCommittee(); });
   document.getElementById('viewCompareBtn').addEventListener('click', () => { committeeView = 'compare'; renderCommittee(); });
   document.getElementById('compareOnlyVoteCb').addEventListener('change', renderCompareBoard);
-  document.getElementById('saveAllBtn').addEventListener('click', saveAllPlans);
+  document.getElementById('saveAllBtn').addEventListener('click', () => saveAllPlans(false));
+  const savedEditor = sessionStorage.getItem(EDITOR_NAME_STORAGE_KEY) || '';
+  if (savedEditor) document.getElementById('editorNameInput').value = savedEditor;
 
   document.getElementById('addPlanBtn').addEventListener('click', () => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';

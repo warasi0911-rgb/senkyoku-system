@@ -2170,6 +2170,30 @@ const PROGRAM_FIRST_ROW = 11;
 const PROGRAM_LAST_ROW = 40;
 const PROGRAM_PARTS = ['第1部', '第2部', '第3部', 'アンコール', '予備・検討中'];
 const PROGRAM_ADOPT_PARTS = ['第1部', '第2部', '第3部', 'アンコール'];
+const PROGRAM_VERSION_PROP_KEY = 'PROGRAM_PLANS_VERSION_V1';
+
+function getProgramVersionInfo_() {
+  try {
+    const raw = PropertiesService.getDocumentProperties().getProperty(PROGRAM_VERSION_PROP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.version) return parsed;
+    }
+  } catch (e) {}
+  return { version: '0', savedBy: '', savedAt: '' };
+}
+
+function bumpProgramVersion_(savedBy) {
+  const info = {
+    version: String(Date.now()),
+    savedBy: String(savedBy || '').trim() || '選曲委員',
+    savedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'MM/dd HH:mm')
+  };
+  try {
+    PropertiesService.getDocumentProperties().setProperty(PROGRAM_VERSION_PROP_KEY, JSON.stringify(info));
+  } catch (e) {}
+  return info;
+}
 
 function buildProgramSheet_(ss, sheetName, planLabel) {
   const sh = ss.insertSheet(sheetName);
@@ -2761,6 +2785,7 @@ function handleGetProgramData_(body) {
   candidates.forEach(c => { candidateMap[c.submissionId] = c; });
 
   if (isCommittee) {
+    const verInfo = getProgramVersionInfo_();
     return {
       success: true,
       data: {
@@ -2768,26 +2793,30 @@ function handleGetProgramData_(body) {
         isCommittee: true,
         plans: allPlans,
         candidates,
+        plansVersion: verInfo.version,
+        lastSavedBy: verInfo.savedBy,
+        lastSavedAt: verInfo.savedAt,
         updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm')
       }
     };
   }
 
-  // 閲覧専用モード: Program比較で☑️された案（未チェック時はshowProgramVotingLink=TRUEなら採用曲あり全案）のみ公開
-  const nonEmptyPlans = allPlans
-    .map(p => ({
-      sheetName: p.sheetName,
-      planName: p.planName,
-      conceptMemo: p.conceptMemo,
-      selectedForVote: p.selectedForVote,
-      songs: p.songs.filter(s => PROGRAM_ADOPT_PARTS.includes(s.part) && candidateMap[s.subId])
-    }))
-    .filter(p => p.songs.length > 0);
+  // 閲覧専用モード: 選曲係が Settings の show_program_voting_link を TRUE にした時のみ団員へ公開
+  let publicPlans = [];
+  if (settings.showProgramVotingLink) {
+    const nonEmptyPlans = allPlans
+      .map(p => ({
+        sheetName: p.sheetName,
+        planName: p.planName,
+        conceptMemo: p.conceptMemo,
+        selectedForVote: p.selectedForVote,
+        songs: p.songs.filter(s => PROGRAM_ADOPT_PARTS.includes(s.part) && candidateMap[s.subId])
+      }))
+      .filter(p => p.songs.length > 0);
 
-  const checkedOnly = nonEmptyPlans.filter(p => p.selectedForVote);
-  const publicPlans = checkedOnly.length > 0
-    ? checkedOnly
-    : (settings.showProgramVotingLink ? nonEmptyPlans : []);
+    const checkedOnly = nonEmptyPlans.filter(p => p.selectedForVote);
+    publicPlans = checkedOnly.length > 0 ? checkedOnly : nonEmptyPlans;
+  }
 
   const usedSongIds = new Set();
   publicPlans.forEach(p => p.songs.forEach(s => usedSongIds.add(s.subId)));
@@ -2870,6 +2899,22 @@ function handleSaveProgramPlans_(body) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
+    // 楽観的ロック: 他の委員やスプレッドシート側で先に更新されていた場合は衝突を通知
+    const curVer = getProgramVersionInfo_();
+    const baseVersion = body && body.baseVersion !== undefined ? String(body.baseVersion) : '';
+    const forceOverwrite = !!(body && body.forceOverwrite);
+    if (baseVersion && curVer.version !== '0' && curVer.version !== baseVersion && !forceOverwrite) {
+      const who = curVer.savedBy ? `${curVer.savedBy}（${curVer.savedAt}）` : '別の担当者';
+      return {
+        success: false,
+        conflict: true,
+        currentVersion: curVer.version,
+        lastSavedBy: curVer.savedBy,
+        lastSavedAt: curVer.savedAt,
+        error: `あなたが編集している間に、${who} がプログラム案を更新しました。上書きを防ぐため保存を中断しました。`
+      };
+    }
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const subSheet = ss.getSheetByName(SHEETS.SUBMISSIONS);
     const titleBySubId = {};
@@ -2940,12 +2985,16 @@ function handleSaveProgramPlans_(body) {
 
     // Program比較タブも最新化（☑️チェックと比較メモを保存内容で反映）
     rebuildProgramComparisonSheetInternal_(ss, savedCheckedMap, savedMemoMap);
+    const newVer = bumpProgramVersion_((body && body.editorName) || '選曲委員');
     clearAllCaches_();
 
     return {
       success: true,
       savedCount: savedNames.length,
       savedSheetNames: savedNames,
+      plansVersion: newVer.version,
+      lastSavedBy: newVer.savedBy,
+      lastSavedAt: newVer.savedAt,
       updatedAt: Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm')
     };
   } finally {
@@ -3061,6 +3110,7 @@ function buildProgramComparisonSheet() {
     ui.alert('お知らせ', `採用曲（第1部〜第3部・アンコール）が入力された「${SHEETS.PROGRAM}」系シートが見つかりませんでした。\n先にプログラム案を作成してから実行してください。`, ui.ButtonSet.OK);
     return;
   }
+  bumpProgramVersion_('スプレッドシート操作');
   clearAllCaches_();
   ss.setActiveSheet(res.sh);
   ui.alert(

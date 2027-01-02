@@ -82,37 +82,58 @@ function setupSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ui = SpreadsheetApp.getUi();
 
+  const defaultSettings = [
+    ['設定キー', '設定値', '説明（編集するのはB列です）'],
+    ['round_id', '2027_1', '現在の募集回次ID（次回募集時に変更 ※この行は移動不可）'],
+    ['round_name', '第〇回定期演奏会', '画面・投票フォームに表示する演奏会名'],
+    ['open_at', '', '募集開始日時（例: 2027-01-10 00:00 ／ 空欄＝即時開始）'],
+    ['close_at', '', '募集締切日時（例: 2027-01-31 23:59 ／ 空欄＝無期限）'],
+    ['manual_closed', 'FALSE', '緊急停止（TRUEで強制締切）'],
+    ['max_total', '3', '1人あたりの合計上限曲数（0または空欄＝無制限）'],
+    ['max_part1', '0', '第1部系（吹奏楽曲・オケ編曲）の1人上限（0または空欄＝無制限）'],
+    ['max_part2', '0', '第2部系（ポップス・映画等）の1人上限（0または空欄＝無制限）'],
+    ['carryover_max_times', '0', '持越し上限回数（0または空欄＝無制限 ／ 例: 1＝1回まで）'],
+    ['budget_note', '', '募集画面に表示する予算枠の案内（例: 楽譜予算上限 〇万円）'],
+    ['formation_note', '', '募集画面に表示する編成条件の案内（例: Ob不在・Hr3名等）'],
+    ['exclude_recent_n', '6', '第1部で原則対象外とする直近演奏回数（デフォルト6回）'],
+    ['show_submitter', 'TRUE', '閲覧ページに投稿者名を表示するか（TRUE=記名 / FALSE=匿名）'],
+    ['public_site_url', 'https://senkyoku-system.web.app', '公開サイトのURL（投票フォームの案内文・サイドバーURL生成に使用）'],
+    ['voting_form_url', '', '自動作成された団員投票フォームURL（自動記入）'],
+    ['voting_response_sheet', '', '投票回答タブ名（自動記入）'],
+    ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに1次投票ボタンを表示'],
+    ['committee_passcode', '', '選曲委員専用URL（committee.html?key=〇〇）の認証キー（空欄時はWeb編集無効）'],
+    ['program_voting_form_url', '', '自動作成されたプログラム決選投票フォームURL（自動記入）'],
+    ['program_voting_response_sheet', '', 'プログラム決選投票の回答タブ名（自動記入）'],
+    ['show_program_voting_link', 'FALSE', 'TRUEにすると団員比較ページ(program.html)に候補案を公開＆投票ボタン表示'],
+    ['owned_sheet_url', '', '所蔵楽譜スプレッドシートのURL（外部参照・任意）'],
+    ['owned_sheet_name', '', '所蔵楽譜スプレッドシート内の対象シート名（空欄時は先頭シート）'],
+    ['members_sheet_url', '', '団員名簿スプレッドシートのURL（B列=パート, C列=名前・任意）']
+  ];
+
+  let addedSettingKeys = [];
   let st = ss.getSheetByName(SHEETS.SETTINGS);
-  if (!st) {
-    st = ss.insertSheet(SHEETS.SETTINGS);
-    const defaultSettings = [
-      ['設定キー', '設定値', '説明（編集するのはB列です）'],
-      ['round_id', '2027_1', '現在の募集回次ID（次回募集時に変更 ※この行は移動不可）'],
-      ['round_name', '第〇回定期演奏会', '画面・投票フォームに表示する演奏会名'],
-      ['open_at', '', '募集開始日時（例: 2027-01-10 00:00 ／ 空欄＝即時開始）'],
-      ['close_at', '', '募集締切日時（例: 2027-01-31 23:59 ／ 空欄＝無期限）'],
-      ['manual_closed', 'FALSE', '緊急停止（TRUEで強制締切）'],
-      ['max_total', '3', '1人あたりの合計上限曲数（0または空欄＝無制限）'],
-      ['max_part1', '0', '第1部系（吹奏楽曲・オケ編曲）の1人上限（0または空欄＝無制限）'],
-      ['max_part2', '0', '第2部系（ポップス・映画等）の1人上限（0または空欄＝無制限）'],
-      ['carryover_max_times', '0', '持越し上限回数（0または空欄＝無制限 ／ 例: 1＝1回まで）'],
-      ['budget_note', '', '募集画面に表示する予算枠の案内（例: 楽譜予算上限 〇万円）'],
-      ['formation_note', '', '募集画面に表示する編成条件の案内（例: Ob不在・Hr3名等）'],
-      ['exclude_recent_n', '6', '第1部で原則対象外とする直近演奏回数（デフォルト6回）'],
-      ['show_submitter', 'TRUE', '閲覧ページに投稿者名を表示するか（TRUE=記名 / FALSE=匿名）'],
-      ['public_site_url', 'https://senkyoku-system.web.app', '公開サイトのURL（投票フォームの案内文に使用）'],
-      ['voting_form_url', '', '自動作成された団員投票フォームURL（自動記入）'],
-      ['voting_response_sheet', '', '投票回答タブ名（自動記入）'],
-      ['show_voting_link', 'FALSE', 'TRUEにすると閲覧ページに投票フォームへのボタンを表示'],
-      ['committee_passcode', '', '選曲委員専用URL（committee.html?key=〇〇）の認証キー（空欄時はWeb編集無効）']
-    ];
+  if (!st || st.getLastRow() === 0) {
+    if (!st) st = ss.insertSheet(SHEETS.SETTINGS);
     st.getRange(1, 1, defaultSettings.length, 3).setValues(defaultSettings);
     st.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#d9ead3');
-    st.setColumnWidth(1, 175);
+    st.setColumnWidth(1, 195);
     st.setColumnWidth(2, 300);
-    st.setColumnWidth(3, 440);
+    st.setColumnWidth(3, 460);
     st.getRange('B2').setNumberFormat('@');
     st.getRange('B4:B5').setNumberFormat('@');
+  } else {
+    // 既存の Settings がある場合は既存設定を保護しつつ、不足キーのみ末尾へ安全追記
+    const existingRows = st.getDataRange().getDisplayValues();
+    const existingKeys = new Set();
+    for (let i = 1; i < existingRows.length; i++) {
+      const k = String(existingRows[i][0] || '').trim();
+      if (k) existingKeys.add(k);
+    }
+    const missingRows = defaultSettings.slice(1).filter(row => !existingKeys.has(row[0]));
+    if (missingRows.length > 0) {
+      st.getRange(st.getLastRow() + 1, 1, missingRows.length, 3).setValues(missingRows);
+      addedSettingKeys = missingRows.map(r => r[0]);
+    }
   }
 
   let sub = ss.getSheetByName(SHEETS.SUBMISSIONS);
@@ -167,7 +188,11 @@ function setupSheets() {
     buildProgramSheet_(ss, SHEETS.PROGRAM, '案A');
   }
 
-  ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Program / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」はそのまま保護されています。`, ui.ButtonSet.OK);
+  clearAllCaches_();
+  const addedMsg = addedSettingKeys.length > 0
+    ? `\n\nSettings シートに不足していた最新キー（${addedSettingKeys.length}件）を末尾へ追記しました:\n・${addedSettingKeys.join('\n・')}`
+    : '';
+  ui.alert('完了', `新システム用のシート（Settings / Submissions / Songs / History / Program / Handoff）を準備しました。\n※「${SHEETS.LEGACY}」および既存の設定値はそのまま保護されています。${addedMsg}`, ui.ButtonSet.OK);
 }
 
 // ==========================================

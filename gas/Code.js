@@ -49,29 +49,38 @@ const DEFAULT_MANUAL_DOC_URL = 'https://docs.google.com/document/d/1I6TBcn84OOdK
 // スプレッドシート専用メニュー
 // ==========================================
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('⚙️ システム管理')
-    .addItem('🛠️ 初期セットアップ（新シート作成）', 'setupSheets')
+  const ui = SpreadsheetApp.getUi();
+  const playlistMenu = ui.createMenu('🎬 YouTube再生リスト作成')
+    .addItem('すべて（第1部系＋第2部系）', 'createPlaylistAll')
+    .addItem('第1部系のみ', 'createPlaylistPart1')
+    .addItem('第2部系のみ', 'createPlaylistPart2');
+
+  const toolsMenu = ui.createMenu('📦 初期設定・補助ツール')
+    .addItem('🛠️ 初期セットアップ（新シート作成・設定キー補完）', 'setupSheets')
     .addItem(`📥 旧シート(${SHEETS.LEGACY})から楽曲マスターへ取り込み`, 'importLegacyToSongs')
-    .addItem('🌐 公式サイトからHistoryを取り込む', 'importHistoryFromWebsite')
     .addSeparator()
-    .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
-    .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
-    .addItem('🎼 プログラム作成シート(Program)を作成・案を追加', 'setupProgramSheet')
-    .addItem('📊 プログラム案を横並び比較シートへ集計', 'buildProgramComparisonSheet')
-    .addItem('🗳️ プログラム決選投票フォームを自動作成', 'createProgramVotingForm')
-    .addItem('🏆 プログラム投票結果を集計', 'aggregateProgramVotes')
-    .addItem('✅ 現在のProgram案をSubmissions(採否・配置)へ反映', 'applyProgramToSubmissions')
+    .addItem('🎼 [手動用] プログラム作成シート(Program)を作成・案を追加', 'setupProgramSheet')
+    .addItem('📊 [手動用] プログラム案を横並び比較シートへ集計', 'buildProgramComparisonSheet');
+
+  ui.createMenu('⚙️ システム管理')
+    .addItem('📖 運用フロー・進捗ガイドを表示', 'showOperationGuide')
+    .addSeparator()
     .addItem('🔁 チェックした曲を今回の募集へ持ち越す', 'carryOverCheckedSongs')
     .addItem(`🔁 ${SHEETS.LEGACY}でチェックした曲を今回の募集へ持ち越す`, 'carryOverFromLegacySheet')
     .addSeparator()
-    .addItem('🔄 閲覧ページのキャッシュを更新', 'clearAllCachesWithAlert')
+    .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
+    .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
+    .addSeparator()
+    .addItem('🗳️ プログラム決選投票フォームを自動作成', 'createProgramVotingForm')
+    .addItem('🏆 プログラム投票結果を集計', 'aggregateProgramVotes')
+    .addItem('✅ 現在のProgram案をSubmissions(採否・配置)へ反映', 'applyProgramToSubmissions')
+    .addSeparator()
+    .addItem('🌐 公式サイトからHistoryを取り込む', 'importHistoryFromWebsite')
     .addItem('⚠️ 過去6回該当フラグを再計算', 'recalcRecentHistoryFlags')
+    .addItem('🔄 閲覧ページのキャッシュを更新', 'clearAllCachesWithAlert')
     .addSeparator()
-    .addItem('🎬 YouTube再生リスト作成（すべて）', 'createPlaylistAll')
-    .addItem('🎬 YouTube再生リスト作成（第1部系）', 'createPlaylistPart1')
-    .addItem('🎬 YouTube再生リスト作成（第2部系）', 'createPlaylistPart2')
-    .addSeparator()
-    .addItem('📖 運用フロー・進捗ガイドを表示', 'showOperationGuide')
+    .addSubMenu(playlistMenu)
+    .addSubMenu(toolsMenu)
     .addToUi();
 }
 
@@ -3137,11 +3146,11 @@ function handleGetProgramData_(body) {
   let authError = '';
   if (inputPass) {
     if (!configuredPass) {
-      authError = 'Settings シートに「committee_passcode」（選曲委員用合言葉）が設定されていないため、編集モードを開けません。';
+      authError = 'Settings シートに「committee_passcode」（選曲委員専用URLキー）が設定されていないため、委員専用画面を開けません。';
     } else if (inputPass === configuredPass) {
       isCommittee = true;
     } else {
-      authError = '選曲委員用の合言葉が一致しません。';
+      authError = '選曲委員専用URLキーが一致しません。';
     }
   }
 
@@ -3259,7 +3268,7 @@ function handleSaveProgramPlans_(body) {
     return { success: false, error: 'Settings シートに「committee_passcode」が設定されていないため保存できません。' };
   }
   if (!inputPass || inputPass !== configuredPass) {
-    return { success: false, error: '選曲委員用の合言葉が一致しません。' };
+    return { success: false, error: '選曲委員専用URLキーが一致しません。' };
   }
 
   const incomingPlans = Array.isArray(body && body.plans) ? body.plans : [];

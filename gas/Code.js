@@ -8,6 +8,7 @@ const SHEETS = {
   SONGS: 'Songs',
   HISTORY: 'History',
   PROGRAM: 'Program',
+  PROGRAM_COMPARE: 'Program比較',
   HANDOFF: 'Handoff',
   LEGACY: '第34回候補曲'
 };
@@ -56,6 +57,7 @@ function onOpen() {
     .addItem('📝 団員投票用Googleフォームを自動作成', 'createVotingForm')
     .addItem('📊 投票結果を集計してSubmissionsへ反映', 'aggregateVotesToSubmissions')
     .addItem('🎼 プログラム作成シート(Program)を作成・案を追加', 'setupProgramSheet')
+    .addItem('📊 プログラム案を横並び比較シートへ集計', 'buildProgramComparisonSheet')
     .addItem('🗳️ プログラム決選投票フォームを自動作成', 'createProgramVotingForm')
     .addItem('🏆 プログラム投票結果を集計', 'aggregateProgramVotes')
     .addItem('✅ 現在のProgram案をSubmissions(採否・配置)へ反映', 'applyProgramToSubmissions')
@@ -2200,7 +2202,7 @@ function buildProgramSheet_(ss, sheetName, planLabel) {
     ['第2部', '=COUNTIFS($A$11:$A$40,A5,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A5)', '00:35:00', '=IF(D5="","",IF(C5>=D5,"+","-")&TEXT(ABS(C5-D5),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A5)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A5),"")', '=IF(COUNTIFS($A$11:$A$40,A5,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A5,$M$11:$M$40,"<>")&"件","OK")'],
     ['第3部', '=COUNTIFS($A$11:$A$40,A6,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A6)', '', '=IF(D6="","",IF(C6>=D6,"+","-")&TEXT(ABS(C6-D6),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A6)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A6),"")', '=IF(COUNTIFS($A$11:$A$40,A6,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A6,$M$11:$M$40,"<>")&"件","OK")'],
     ['アンコール', '=COUNTIFS($A$11:$A$40,A7,$C$11:$C$40,"<>")', '=SUMIFS($G$11:$G$40,$A$11:$A$40,A7)', '00:05:00', '=IF(D7="","",IF(C7>=D7,"+","-")&TEXT(ABS(C7-D7),"[h]:mm:ss"))', '=SUMIFS($J$11:$J$40,$A$11:$A$40,A7)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,A7),"")', '=IF(COUNTIFS($A$11:$A$40,A7,$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,A7,$M$11:$M$40,"<>")&"件","OK")'],
-    ['合計（本編＋EC）', '=SUM(B4:B7)', '=SUM(C4:C7)', '=IF(COUNT(D4:D7)=0,"",SUM(D4:D7))', '=IF(D8="","",IF(C8>=D8,"+","-")&TEXT(ABS(C8-D8),"[h]:mm:ss"))', '=SUM(F4:F7)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>"),"")', '=IF(COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")&"件","OK")']
+    ['合計（本編＋EC）', '=SUM(B4:B7)', '=SUM(C4:C7)', '=IF(COUNTIFS(B4:B7,">0",D4:D7,">0")=0,"",SUMIFS(D4:D7,B4:B7,">0"))', '=IF(D8="","",IF(C8>=D8,"+","-")&TEXT(ABS(C8-D8),"[h]:mm:ss"))', '=SUM(F4:F7)', '=IFERROR(AVERAGEIFS($H$11:$H$40,$A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>"),"")', '=IF(COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")>0,"⚠️ "&COUNTIFS($A$11:$A$40,"<>予備・検討中",$A$11:$A$40,"<>",$M$11:$M$40,"<>")&"件","OK")']
   ];
   sh.getRange('A4:H8').setValues(dashRows);
   sh.getRange('D4:D7').setBackground('#fef9c3');
@@ -2512,8 +2514,11 @@ function collectProgramPlans_(ss) {
     const planName = String(sh.getRange('J1').getDisplayValue() || '').trim() || sheetName;
     const conceptMemo = String(sh.getRange('M4').getDisplayValue() || '').trim();
     const totalDuration = String(sh.getRange('C8').getDisplayValue() || '').trim();
+    const timeDiff = String(sh.getRange('E8').getDisplayValue() || '').trim();
     const totalCost = String(sh.getRange('F8').getDisplayValue() || '').trim();
     const avgGrade = String(sh.getRange('G8').getDisplayValue() || '').trim();
+    const warningSummary = String(sh.getRange('H8').getDisplayValue() || '').trim();
+    const budgetStatus = String(sh.getRange('L4').getDisplayValue() || '').trim();
 
     const lastRow = Math.max(sh.getLastRow(), PROGRAM_LAST_ROW);
     const rowCount = lastRow - PROGRAM_FIRST_ROW + 1;
@@ -2528,6 +2533,7 @@ function collectProgramPlans_(ss) {
       const m = songCell.match(/^\[(SUB-[A-Z0-9]+)\]\s*(.*)$/);
       const subId = m ? m[1] : '';
       const title = m ? (m[2] || songCell) : songCell;
+      const votesRaw = String(r[10] || '').replace(/[^\d]/g, '');
       songs.push({
         part,
         subId,
@@ -2537,19 +2543,34 @@ function collectProgramPlans_(ss) {
         duration: String(r[6] || '').trim(),
         grade: String(r[7] || '').trim(),
         salesType: String(r[8] || '').trim(),
+        votes: votesRaw !== '' ? Number(votesRaw) : null,
+        voteRate: String(r[11] || '').trim(),
+        warning: String(r[12] || '').trim(),
         youtubeUrl: (subId && youtubeBySubId[subId]) ? youtubeBySubId[subId] : '',
         memo: String(r[14] || '').trim()
       });
     });
 
     if (songs.length > 0) {
+      const usedParts = PROGRAM_ADOPT_PARTS.filter(pt => songs.some(s => s.part === pt));
+      const votedSongs = songs.filter(s => s.votes !== null);
+      const totalFirstVotes = votedSongs.reduce((acc, s) => acc + s.votes, 0);
+      const avgFirstVotes = votedSongs.length > 0 ? (totalFirstVotes / votedSongs.length) : null;
       plans.push({
         sheetName,
         planName,
         conceptMemo,
         totalDuration,
+        timeDiff,
         totalCost,
+        budgetStatus,
         avgGrade,
+        warningSummary,
+        usedParts,
+        usedPartsLabel: usedParts.length === 1 ? `${usedParts[0]}のみ` : usedParts.join('・'),
+        totalFirstVotes,
+        avgFirstVotes,
+        hasVotes: votedSongs.length > 0,
         songs
       });
     }
@@ -2558,10 +2579,31 @@ function collectProgramPlans_(ss) {
   return plans;
 }
 
-function createProgramVotingForm() {
+function getCompareSelectionState_(ss) {
+  const checkedMap = {};
+  const memoMap = {};
+  const cmp = ss.getSheetByName(SHEETS.PROGRAM_COMPARE);
+  if (!cmp || cmp.getLastRow() < 5 || cmp.getLastColumn() < 2) {
+    return { hasSheet: false, checkedMap, memoMap };
+  }
+  const vals = cmp.getDataRange().getDisplayValues();
+  const sheetNamesRow = vals[2] || []; // 3行目: シート名
+  const checkRow = vals[4] || [];      // 5行目: ☑️ 投票にかける
+  const memoRowIdx = vals.findIndex(r => String(r[0] || '').trim().startsWith('比較メモ'));
+  const memoRow = memoRowIdx >= 0 ? vals[memoRowIdx] : [];
+
+  for (let c = 1; c < sheetNamesRow.length; c++) {
+    const sName = String(sheetNamesRow[c] || '').trim();
+    if (!sName) continue;
+    checkedMap[sName] = String(checkRow[c] || '').trim().toUpperCase() === 'TRUE';
+    if (memoRow[c]) memoMap[sName] = String(memoRow[c]);
+  }
+  return { hasSheet: true, checkedMap, memoMap };
+}
+
+function buildProgramComparisonSheet() {
   const ui = SpreadsheetApp.getUi();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const settings = getPublicSettings_();
   const plans = collectProgramPlans_(ss);
 
   if (plans.length === 0) {
@@ -2569,19 +2611,152 @@ function createProgramVotingForm() {
     return;
   }
 
+  const prev = getCompareSelectionState_(ss);
+  let sh = ss.getSheetByName(SHEETS.PROGRAM_COMPARE);
+  if (!sh) {
+    sh = ss.insertSheet(SHEETS.PROGRAM_COMPARE);
+  } else {
+    sh.clear();
+  }
+
+  const colCount = plans.length + 1;
+  const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm');
+  const settings = getPublicSettings_();
+
+  // 1〜2行目: タイトル・案内
+  sh.getRange(1, 1, 1, colCount).merge()
+    .setValue(`📊 プログラム案 横並び比較ボード（${settings.roundName} / ${plans.length}案 / 更新: ${nowStr}）`)
+    .setFontWeight('bold').setFontSize(12).setBackground('#1e3a8a').setFontColor('#ffffff');
+  sh.setRowHeight(1, 30);
+
+  sh.getRange(2, 1, 1, colCount).merge()
+    .setValue('「☑️ 投票にかける」にチェックを入れた案（3〜4案）だけが「🗳️ プログラム決選投票フォームを自動作成」の対象になります。各案を修正したら、このメニューを再実行すると最新化されます（☑️と手入力の比較メモは保持）。')
+    .setFontSize(9).setFontColor('#374151').setBackground('#eff6ff').setWrap(true);
+  sh.setRowHeight(2, 32);
+
+  // 3〜14行目: サマリー比較行
+  const rows = [
+    ['シート名'].concat(plans.map(p => p.sheetName)),
+    ['案名'].concat(plans.map(p => p.planName)),
+    ['☑️ 投票にかける'].concat(plans.map(p => !!prev.checkedMap[p.sheetName])),
+    ['対象部'].concat(plans.map(p => p.usedPartsLabel)),
+    ['曲数'].concat(plans.map(p => `${p.songs.length}曲`)),
+    ['合計演奏時間（目標差）'].concat(plans.map(p => p.totalDuration ? `${p.totalDuration}${p.timeDiff ? `（${p.timeDiff}）` : ''}` : '-')),
+    ['概算費用合計（予算判定）'].concat(plans.map(p => p.totalCost ? `${p.totalCost}${p.budgetStatus ? `（${p.budgetStatus}）` : ''}` : '-')),
+    ['平均グレード'].concat(plans.map(p => p.avgGrade || '-')),
+    ['1次投票 合計 / 平均'].concat(plans.map(p => p.hasVotes ? `合計 ${p.totalFirstVotes}票（平均 ${p.avgFirstVotes.toFixed(1)}票/曲）` : '未集計')),
+    ['過去6回 / 重複注意'].concat(plans.map(p => p.warningSummary || 'OK')),
+    ['コンセプト・メモ'].concat(plans.map(p => p.conceptMemo || '')),
+    ['比較メモ（手入力）'].concat(plans.map(p => prev.memoMap[p.sheetName] || ''))
+  ];
+
+  // 15行目以降: 曲が入っている部だけを横並びで曲順比較
+  const activeParts = PROGRAM_ADOPT_PARTS.filter(pt => plans.some(p => p.songs.some(s => s.part === pt)));
+  const partHeaderRows = [];
+  activeParts.forEach(part => {
+    const maxInPart = plans.reduce((mx, p) => Math.max(mx, p.songs.filter(s => s.part === part).length), 0);
+    partHeaderRows.push(3 + rows.length); // 1-based row index
+    rows.push([`▼ ${part}`].concat(plans.map(p => {
+      const cnt = p.songs.filter(s => s.part === part).length;
+      return cnt > 0 ? `${cnt}曲` : '（なし）';
+    })));
+
+    for (let idx = 0; idx < maxInPart; idx++) {
+      const line = [`${part} ${idx + 1}曲目`];
+      plans.forEach(p => {
+        const partSongs = p.songs.filter(s => s.part === part);
+        const s = partSongs[idx];
+        if (!s) {
+          line.push('');
+          return;
+        }
+        const meta = [
+          s.duration || '',
+          s.grade ? `Gr.${s.grade}` : '',
+          s.salesType || '',
+          s.votes !== null ? `1次:${s.votes}票` : ''
+        ].filter(Boolean).join(' / ');
+        const cellLines = [s.title];
+        if (meta) cellLines.push(meta);
+        if (s.warning) cellLines.push(s.warning);
+        if (s.memo) cellLines.push(`メモ: ${s.memo}`);
+        line.push(cellLines.join('\n'));
+      });
+      rows.push(line);
+    }
+  });
+
+  sh.getRange(3, 1, rows.length, colCount).setValues(rows)
+    .setVerticalAlignment('top').setWrap(true)
+    .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  // スタイリング
+  sh.getRange(3, 1, rows.length, 1).setFontWeight('bold').setBackground('#f3f4f6');
+  sh.getRange(3, 2, 1, plans.length).setFontSize(9).setFontColor('#6b7280').setBackground('#f9fafb');
+  sh.getRange(4, 1, 1, colCount).setFontWeight('bold').setFontSize(11).setBackground('#1d4ed8').setFontColor('#ffffff');
+  sh.getRange(5, 1, 1, colCount).setBackground('#fef9c3').setVerticalAlignment('middle');
+  sh.getRange(5, 2, 1, plans.length).insertCheckboxes().setHorizontalAlignment('center');
+  sh.getRange(14, 2, 1, plans.length).setBackground('#fefce8');
+
+  partHeaderRows.forEach(rNum => {
+    sh.getRange(rNum, 1, 1, colCount).setFontWeight('bold').setBackground('#dbeafe').setFontColor('#1e3a8a');
+  });
+
+  sh.setColumnWidth(1, 180);
+  for (let c = 2; c <= colCount; c++) {
+    sh.setColumnWidth(c, 250);
+  }
+  sh.setFrozenRows(5);
+  sh.setFrozenColumns(1);
+
+  ss.setActiveSheet(sh);
+  ui.alert(
+    '比較ボードを更新しました',
+    `${plans.length} 個のプログラム案を「${SHEETS.PROGRAM_COMPARE}」タブへ横並びでまとめました！\n\n・5行目の「☑️ 投票にかける」にチェックを入れた案（3〜4案）だけが、決選投票フォーム作成の対象になります。\n・各案タブを修正したあとは、もう一度このメニューを実行すると最新内容へ更新されます。`,
+    ui.ButtonSet.OK
+  );
+}
+
+function createProgramVotingForm() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const settings = getPublicSettings_();
+  const allPlans = collectProgramPlans_(ss);
+
+  if (allPlans.length === 0) {
+    ui.alert('お知らせ', `採用曲（第1部〜第3部・アンコール）が入力された「${SHEETS.PROGRAM}」系シートが見つかりませんでした。\n先にプログラム案を作成してから実行してください。`, ui.ButtonSet.OK);
+    return;
+  }
+
+  // Program比較タブで「☑️ 投票にかける」にチェックされた案があれば、その案だけに絞り込む
+  const cmpState = getCompareSelectionState_(ss);
+  const checkedPlans = cmpState.hasSheet
+    ? allPlans.filter(p => !!cmpState.checkedMap[p.sheetName])
+    : [];
+  const filteredByCompare = checkedPlans.length > 0;
+  const plans = filteredByCompare ? checkedPlans : allPlans;
+
   const planPreview = plans.map((p, idx) =>
-    `${idx + 1}. [${p.sheetName}] ${p.planName}（全${p.songs.length}曲${p.totalDuration ? ' / ' + p.totalDuration : ''}）`
+    `${idx + 1}. [${p.sheetName}] ${p.planName}（${p.usedPartsLabel}・全${p.songs.length}曲${p.totalDuration ? ' / ' + p.totalDuration : ''}）`
   ).join('\n');
 
-  const warnSingle = plans.length === 1 ? '\n\n⚠️ 対象案が1つだけです。複数案を比較する場合は先に「🎼 プログラム作成シート(Program)を作成・案を追加」で案を追加してください。' : '';
+  const sourceNote = filteredByCompare
+    ? `（※「${SHEETS.PROGRAM_COMPARE}」タブで ☑️ チェックされた ${plans.length} 案のみを対象にします）`
+    : `（※「${SHEETS.PROGRAM_COMPARE}」タブの ☑️ チェックが無いため、入力済みの全 ${plans.length} 案を対象にします）`;
+  const warnSingle = plans.length === 1 ? '\n\n⚠️ 対象案が1つだけです。複数案を比較する場合は先に案を追加・チェックしてください。' : '';
   const confirm = ui.alert(
     'プログラム決選投票フォームの作成',
-    `${settings.roundName} のプログラム決選投票フォームを作成します（ラジオボタン1案選択＋任意コメント）。\n\n【対象のプログラム案（${plans.length}案）】\n${planPreview}${warnSingle}\n\nよろしいですか？`,
+    `${settings.roundName} のプログラム決選投票フォームを作成します（ラジオボタン1案選択＋任意コメント）。\n${sourceNote}\n\n【対象のプログラム案（${plans.length}案）】\n${planPreview}${warnSingle}\n\nよろしいですか？`,
     ui.ButtonSet.YES_NO
   );
   if (confirm !== ui.Button.YES) return;
 
-  const form = FormApp.create(`${settings.roundName} プログラム決選投票`);
+  // 全案が単一の部（例：第1部のみ）ならタイトルにも反映
+  const allPartsSet = new Set();
+  plans.forEach(p => p.usedParts.forEach(pt => allPartsSet.add(pt)));
+  const scopeLabel = allPartsSet.size === 1 ? `（${Array.from(allPartsSet)[0]}）` : '';
+
+  const form = FormApp.create(`${settings.roundName}${scopeLabel} プログラム決選投票`);
   const listUrl = settings.publicSiteUrl ? `${settings.publicSiteUrl.replace(/\/$/, '')}/list.html` : '';
   form.setDescription(
     `選曲委員会で絞り込んだプログラム案の中から、もっとも演奏してみたい案を1つ選んで投票してください。\n` +
